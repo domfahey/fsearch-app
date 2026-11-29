@@ -343,7 +343,7 @@ struct SearchWindowView: View {
                 }
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("searchWindowExtensionButton")
-                .popover(isPresented: $state.showExtensionPopover) {
+                .popover(isPresented: Self.popoverBinding($state.showExtensionPopover)) {
                     SearchWindowInputPopover(
                         heading: "Filter by extension",
                         placeholder: "swift, md, pdf",
@@ -475,10 +475,11 @@ struct SearchWindowView: View {
                                 savedSearchContextMenu(for: saved)
                             }
                             .popover(
-                                isPresented: Binding(
-                                    get: { state.renamingSavedID == saved.id },
-                                    set: { if !$0 { state.renamingSavedID = nil } }
-                                )
+                                isPresented: Self.popoverBinding(
+                                    Binding(
+                                        get: { state.renamingSavedID == saved.id },
+                                        set: { if !$0 { state.renamingSavedID = nil } }
+                                    ))
                             ) {
                                 renameSavedSearchPopover
                             }
@@ -496,7 +497,7 @@ struct SearchWindowView: View {
                     .foregroundStyle(Color.accentColor)
                     .padding(.top, 4)
                     .accessibilityIdentifier("searchWindowSaveButton")
-                    .popover(isPresented: $state.showSavePopover) {
+                    .popover(isPresented: Self.popoverBinding($state.showSavePopover)) {
                         SearchWindowInputPopover(
                             heading: "Save Search",
                             placeholder: "Name",
@@ -660,6 +661,11 @@ struct SearchWindowView: View {
 
     /// Row-level shortcuts (`↵`, `⌘↵`, `⌘C`, `⌘⇧C`, `⌘Y`, `⌘⌫`) stay disabled unless focus is in the results table
     /// (never while editing text, in popovers, in preview-pane selectable text / Quick Look, or on toolbar buttons).
+    /// Suppresses real AppKit `_NSPopoverWindow` presentation while the inert unit-test host is active (ADR 0007).
+    static func popoverBinding(_ value: Binding<Bool>, inert: Bool = Presentation.inert) -> Binding<Bool> {
+        Binding(get: { !inert && value.wrappedValue }, set: { value.wrappedValue = $0 })
+    }
+
     static func rowShortcutsEnabled(
         searchFocused: Bool, popoverOpen: Bool, hasSelection: Bool, tableFocused: Bool = true
     ) -> Bool {

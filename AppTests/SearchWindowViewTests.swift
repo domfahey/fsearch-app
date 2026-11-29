@@ -538,10 +538,17 @@ extension AppTests {
             env.app.reopenPrimarySearch(panel: env.panel, windows: mgr)
             #expect(env.panel.externalShows == 1)
 
-            // URL override &ui=window opens a Search Window even when panel is default, hiding the panel.
-            env.app.openSearchURL(SearchURL(query: "budget", mode: .content, interface: .window), panel: env.panel, windows: mgr)
+            // URL override &ui=window opens a Search Window even when panel is default, hiding the panel and restoring options.
+            let urlOpts = SearchMatchOptions(matchCase: true, wholeWord: true, regex: false, searchInPath: true)
+            env.app.openSearchURL(
+                SearchURL(query: "budget", mode: .content, interface: .window, options: urlOpts),
+                panel: env.panel, windows: mgr)
             #expect(mgr.openCount == 1)
             #expect(env.panel.isVisible == false)
+            let urlWin = try #require(mgr.windows.values.first)
+            #expect(await axWait(id: "toggleMatchCase", in: urlWin)?.value == "On")
+            #expect(await axWait(id: "toggleWholeWord", in: urlWin)?.value == "On")
+            #expect(await axWait(id: "toggleSearchInPath", in: urlWin)?.value == "On")
             mgr.closeAll()
 
             // Switch to new Search Window interface.
@@ -1079,11 +1086,19 @@ extension AppTests {
             view.trashSelected()
             #expect(await eventually { env.workspace.trashed.contains(URL(fileURLWithPath: fileB)) })
 
-            // Rendered toolbar Save and Extension buttons open their popovers.
+            // Rendered toolbar Save and Extension buttons set popover state without spawning real on-screen popovers in inert host.
             try #require(await axWait(id: "searchWindowSaveButton", in: renderedWin)).press()
             #expect(await eventually { view.viewState.showSavePopover })
             try #require(await axWait(id: "searchWindowExtensionButton", in: renderedWin)).press()
             #expect(await eventually { view.viewState.showExtensionPopover })
+            #expect((renderedWin.childWindows ?? []).isEmpty)
+            var popFlag = true
+            let popRaw = Binding(get: { popFlag }, set: { popFlag = $0 })
+            #expect(!SearchWindowView.popoverBinding(popRaw, inert: true).wrappedValue)
+            let popLive = SearchWindowView.popoverBinding(popRaw, inert: false)
+            #expect(popLive.wrappedValue)
+            popLive.wrappedValue = false
+            #expect(!popFlag)
 
             // showWindowError superseding clear task:
             env.app.actionErrorDuration = .milliseconds(40)
@@ -1136,13 +1151,15 @@ extension AppTests {
             try #require(await axWait("TitleQuery", in: win1)).press()
             #expect(await eventually { win1.title == "FSearch — updated" })
 
-            // Closing a window that owns QuickLookSource.shared closes Quick Look.
+            // Closing a window that owns QuickLookSource.shared closes and detaches Quick Look.
             if let qlPanel = QLPreviewPanel.shared() {
+                defer { QuickLookSource.shared.detach(qlPanel, owner: win1) }
                 QuickLookSource.shared.attach(qlPanel, owner: win1)
                 QuickLookSource.shared.previewingForTesting = true
                 #expect(QuickLookSource.shared.isOwned(by: win1))
                 mgr.closeWindow(id: id1)
                 #expect(!QuickLookSource.shared.isPreviewing)
+                #expect(!QuickLookSource.shared.isOwned(by: win1))
             }
 
             // position(_:inert: false) centers first window and cascades second window using HostSafeWindow.

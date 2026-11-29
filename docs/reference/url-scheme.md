@@ -5,7 +5,7 @@ FSearch for Mac registers the `fsearch://` URL scheme so you can open either you
 ## Format
 
 ```text
-fsearch://search[?q=<query>][&mode=<mode>][&ui=<panel|window>]
+fsearch://search[?q=<query>][&mode=<mode>][&ui=<panel|window>][&case=1][&word=1][&regex=1][&path=1]
 ```
 
 Only the `search` host is supported (an optional trailing slash, `fsearch://search/`, is also accepted). Scheme, host, parameter names, `mode` values and `ui` values are matched without regard to case.
@@ -15,6 +15,7 @@ Only the `search` host is supported (an optional trailing slash, `fsearch://sear
 | `q` | Percent-encoded query string | Empty | Text to place in the search box. Any [query syntax](query-syntax.md) filter works here. |
 | `mode` | `names`, `content`, `symbols` | `names` | Search file names, inside files or symbol definitions. |
 | `ui` | `panel`, `window` | Settings preference | Optional override to open the classic floating panel (`panel`) or the Search Window (`window`) regardless of the default set in [Settings](settings.md). |
+| `case`, `word`, `regex`, `path` | `0`, `1`, `false`, `true` | `0` | Optional Search Window match toggles (Match Case, Whole Word, Regular Expression, Search in Path). |
 
 ## Examples
 

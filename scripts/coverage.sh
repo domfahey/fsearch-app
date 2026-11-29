@@ -75,7 +75,12 @@ trap sweep_test_defaults EXIT
 # FSearchKit line coverage from SwiftPM (llvm-cov), gated by --min.
 kit_coverage() {
   echo "== FSearchKit (swift test --enable-code-coverage)"
-  ( cd Packages/FSearchKit && swift test --enable-code-coverage > "$OUT_ABS/kit.log" 2>&1 ) || { tail -20 "$OUT_ABS/kit.log"; echo "coverage: FSearchKit tests failed" >&2; return 1; }
+  ( cd Packages/FSearchKit && swift test --enable-code-coverage > "$OUT_ABS/kit.log" 2>&1 ) || {
+    grep -E '✘|Issue recorded|Expectation failed' "$OUT_ABS/kit.log" | head -40 || true
+    tail -20 "$OUT_ABS/kit.log"
+    echo "coverage: FSearchKit tests failed" >&2
+    return 1
+  }
   local pkg=Packages/FSearchKit bin prof
   bin=$(find "$pkg/.build" -name FSearchKitPackageTests.xctest -path '*debug*' | head -1)
   prof=$pkg/.build/debug/codecov/default.profdata

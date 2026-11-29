@@ -44,27 +44,41 @@ public enum ShortcutSearch: Sendable {
                 return try await runGrep(
                     filters: content.q, pattern: content.pattern, grepMode: content.mode, limit: limit, backend: backend)
             }
-            let hasExplicitLimit = QuerySplit.hasLimitWord(clean)
-            if !hasExplicitLimit && limit <= 0 { return [] }
-            let requestLimit = min(max(1, limit), maxLimit)
-            let outputCap = hasExplicitLimit ? min(max(0, QuerySplit.limit(clean) ?? maxLimit), maxLimit) : requestLimit
-            let forms = SearchModel.normalForms(clean)
-            if forms.count == 1 {
-                let reply = try await backend.search(clean, limit: requestLimit)
-                return deduped(reply.hits.map(\.path), limit: outputCap)
-            }
-            var hits: [Hit] = []
-            for form in forms {
-                let reply = try await backend.search(form, limit: requestLimit)
-                hits.append(contentsOf: reply.hits)
-            }
-            return deduped(SearchModel.merged(hits, limit: outputCap).map(\.path), limit: outputCap)
+            return try await runNames(query: clean, limit: limit, backend: backend)
         case .content, .symbols:
             let (pattern, filters) = QuerySplit.split(clean)
             return try await runGrep(
                 filters: filters, pattern: pattern, grepMode: mode == .symbols ? .symbol : .literal,
                 limit: limit, backend: backend)
         }
+    }
+
+    /// Executes a pre-compiled file-names query directly via `backend.search` without re-parsing inline
+    /// content keys (`grep:`/`content:`/`regex:`/`sym:`/`symbol:`) or truncating compiled filters.
+    ///
+    /// - Parameters:
+    ///   - query: A compiled file-names query string.
+    ///   - limit: Maximum number of file paths to return (capped at ``maxLimit``; values `<= 0` return `[]`
+    ///     unless `query` carries an explicit `limit:` filter).
+    ///   - backend: The daemon connection to search against.
+    /// - Returns: Ranked, deduplicated absolute file paths.
+    public static func runNames(query: String, limit: Int = defaultLimit, backend: SearchBackend) async throws -> [String] {
+        guard !SearchModel.isBlank(query) else { return [] }
+        let hasExplicitLimit = QuerySplit.hasLimitWord(query)
+        if !hasExplicitLimit && limit <= 0 { return [] }
+        let requestLimit = min(max(1, limit), maxLimit)
+        let outputCap = hasExplicitLimit ? min(max(0, QuerySplit.limit(query) ?? maxLimit), maxLimit) : requestLimit
+        let forms = SearchModel.normalForms(query)
+        if forms.count == 1 {
+            let reply = try await backend.search(query, limit: requestLimit)
+            return deduped(reply.hits.map(\.path), limit: outputCap)
+        }
+        var hits: [Hit] = []
+        for form in forms {
+            let reply = try await backend.search(form, limit: requestLimit)
+            hits.append(contentsOf: reply.hits)
+        }
+        return deduped(SearchModel.merged(hits, limit: outputCap).map(\.path), limit: outputCap)
     }
 
     private static func runGrep(

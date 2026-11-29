@@ -322,7 +322,12 @@ extension AppTests {
                 id: UUID(), name: "Definitions", query: "SecretKey", mode: .symbols)
             let inlineSaved = SavedSearch(
                 id: UUID(), name: "Inline Grep", query: "ext:pem grep:BEGIN", mode: .names)
-            let all = [contentSaved, symbolsSaved, inlineSaved]
+            let paddedInlineSaved = SavedSearch(
+                id: UUID(), name: "Padded Inline Grep",
+                query: String(repeating: " ", count: 1005) + "grep:BEGIN", mode: .names)
+            let nbspInlineSaved = SavedSearch(
+                id: UUID(), name: "NBSP Inline Grep", query: "\u{00A0}grep:BEGIN", mode: .names)
+            let all = [contentSaved, symbolsSaved, inlineSaved, paddedInlineSaved, nbspInlineSaved]
             let restoreSearches = withSavedSearches(all)
             defer { restoreSearches() }
 
@@ -334,6 +339,13 @@ extension AppTests {
                 await #expect(throws: SearchFilesIntentError.contentSearchNotAllowed) {
                     _ = try await intent.perform()
                 }
+            }
+            // Zero limit must still reject disallowed content searches rather than silently returning [].
+            let disallowedZeroLimit = RunSavedSearchIntent()
+            disallowedZeroLimit.savedSearch = SavedSearchEntity(id: nbspInlineSaved.id, name: nbspInlineSaved.name)
+            disallowedZeroLimit.limit = 0
+            await #expect(throws: SearchFilesIntentError.contentSearchNotAllowed) {
+                _ = try await disallowedZeroLimit.perform()
             }
             disallow()
             #expect(env.daemon.greps.isEmpty)
@@ -349,7 +361,7 @@ extension AppTests {
                 let files = try #require(try await intent.perform().value)
                 #expect(files.map(\.fileURL) == [URL(fileURLWithPath: swiftFile)])
             }
-            #expect(env.daemon.greps.count == 3)
+            #expect(env.daemon.greps.count == 5)
             #expect(env.daemon.greps[0].mode == .literal)
             #expect(env.daemon.greps[0].q == "limit:25 ext:swift")
             #expect(env.daemon.greps[1].mode == .symbol)

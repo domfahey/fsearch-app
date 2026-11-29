@@ -361,6 +361,15 @@ extension AppTests {
             let info = try #require(FileInfo.onDisk(symlinkURL.path))
             #expect(info.isAlias)
             #expect(FileActions.revealsOnReturn(.file(Wire.hit(symlinkURL.path)), editor: nil))
+
+            // macOS system symlinks (/tmp, /var, /etc) keep symlink identity after resolvingSymlinksInPath()
+            // and must not be misclassified as Finder aliases.
+            #expect(FileInfo.onDisk("/tmp")?.isAlias == false)
+            #expect(FileInfo.onDisk("/var")?.isAlias == false)
+            let linkToTmp = env.dir.appendingPathComponent("link-to-tmp")
+            try FileManager.default.createSymbolicLink(atPath: linkToTmp.path, withDestinationPath: "/tmp")
+            #expect(FileInfo.onDisk(linkToTmp.path)?.isAlias == false)
+            #expect(!FileActions.revealsOnReturn(.file(Wire.hit(linkToTmp.path)), editor: nil))
         }
 
         @Test func danglingSymlinkExistsOnDiskForRevealTerminalAndCopyFile() throws {

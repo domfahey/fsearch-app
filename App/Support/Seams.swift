@@ -68,7 +68,8 @@ struct FileInfo: Equatable, Sendable {
         let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isAliasFileKey])
         let isSymlink = values?.isSymbolicLink == true
         let resolvedURL = isSymlink ? url.resolvingSymlinksInPath() : nil
-        let targetIsAlias = resolvedURL.flatMap { (try? $0.resourceValues(forKeys: [.isAliasFileKey]))?.isAliasFile } == true
+        let targetValues = resolvedURL.flatMap { try? $0.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey]) }
+        let targetIsAlias = (targetValues?.isAliasFile == true) && (targetValues?.isSymbolicLink != true)
         let isAlias = ((values?.isAliasFile == true) && !isSymlink) || targetIsAlias
         return FileInfo(
             isDirectory: isDir.boolValue,

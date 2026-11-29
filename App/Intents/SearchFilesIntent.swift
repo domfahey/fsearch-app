@@ -198,29 +198,31 @@ struct RunSavedSearchIntent: AppIntent {
         guard let saved = Self.savedSearchesFactory.withLock({ $0 })().first(where: { $0.id == savedSearch.id }) else {
             throw SearchFilesIntentError.savedSearchNotFound
         }
-        if ShortcutSearch.readsFileContents(query: saved.query, mode: saved.mode),
-            !SearchFilesIntent.contentSearchAllowed.withLock({ $0 })()
-        {
+        let contentAllowed = SearchFilesIntent.contentSearchAllowed.withLock({ $0 })()
+        if !contentAllowed && ShortcutSearch.readsFileContents(query: saved.query, mode: saved.mode) {
             throw SearchFilesIntentError.contentSearchNotAllowed
-        }
-        if QuerySplit.limit(saved.query) == nil && limit <= 0 {
-            return .result(value: [])
         }
         let compiled = SearchWindowQuery.compile(
             rawQuery: saved.query,
             mode: saved.mode,
             options: saved.options,
             chips: saved.chips,
-            defaultLimit: limit
+            defaultLimit: max(1, limit)
         )
+        if case .grep = compiled, !contentAllowed {
+            throw SearchFilesIntentError.contentSearchNotAllowed
+        }
+        if QuerySplit.limit(saved.query) == nil && limit <= 0 {
+            return .result(value: [])
+        }
         let paths: [String]
         switch compiled {
         case .empty:
             paths = []
         case let .names(query, effectiveLimit, clientFilter):
             let backend = SearchFilesIntent.backendFactory.withLock { $0 }()
-            let rawPaths = try await ShortcutSearch.run(
-                query: query, mode: .names, limit: effectiveLimit, backend: backend)
+            let rawPaths = try await ShortcutSearch.runNames(
+                query: query, limit: effectiveLimit, backend: backend)
             if let clientFilter {
                 paths = rawPaths.filter { clientFilter.matches(path: $0) }
             } else {

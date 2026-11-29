@@ -132,7 +132,7 @@ struct SearchURLTests {
         #expect(SearchURL(query: "doc", interface: .window).url.absoluteString == "fsearch://search?q=doc&ui=window")
     }
 
-    @Test func fromSearchWindowEncodesNamesQueryAndChipsAndRoundTrips() {
+    @Test func fromSearchWindowEncodesNamesQueryAndChipsAndRoundTrips() throws {
         let chip = SearchFilterChip(kind: .ext, value: "pdf")
         let plain = SearchURL.fromSearchWindow(query: "invoice", mode: .names, chips: [chip])
         #expect(plain == SearchURL(query: "ext:pdf invoice", mode: .names, interface: .window))
@@ -144,30 +144,81 @@ struct SearchURLTests {
             options: SearchMatchOptions(matchCase: true),
             chips: [SearchFilterChip(kind: .ext, value: "swift")]
         )
-        #expect(withOptions == SearchURL(query: "ext:swift re:(?-i)Invoice", mode: .names, interface: .window))
+        #expect(
+            withOptions
+                == SearchURL(
+                    query: "ext:swift Invoice",
+                    mode: .names,
+                    interface: .window,
+                    options: SearchMatchOptions(matchCase: true)
+                )
+        )
         #expect(SearchURL.parse(withOptions.url) == withOptions)
+
+        // Multi-term names search with options requiring ClientFilter must preserve all constraints on round-trip.
+        let multiTermOptions = SearchMatchOptions(wholeWord: true, searchInPath: true)
+        let multiTerm = SearchURL.fromSearchWindow(query: "alpha beta", mode: .names, options: multiTermOptions)
+        let parsedMultiTerm = try #require(SearchURL.parse(multiTerm.url))
+        #expect(parsedMultiTerm == multiTerm)
+        #expect(parsedMultiTerm.options == multiTermOptions)
+        let originalCompiled = SearchWindowQuery.compile(rawQuery: "alpha beta", mode: .names, options: multiTermOptions)
+        let restoredCompiled = SearchWindowQuery.compile(
+            rawQuery: parsedMultiTerm.query, mode: parsedMultiTerm.mode, options: parsedMultiTerm.options)
+        #expect(restoredCompiled == originalCompiled)
 
         let inlineGrep = SearchURL.fromSearchWindow(
             query: "grep:TODO",
             mode: .names,
+            options: SearchMatchOptions(matchCase: true),
             chips: [SearchFilterChip(kind: .ext, value: "swift")]
         )
         #expect(inlineGrep.mode == .names)
         #expect(inlineGrep.interface == .window)
+        #expect(inlineGrep.options == SearchMatchOptions(matchCase: true))
         #expect(!inlineGrep.query.contains("limit:1000"))
         #expect(QuerySplit.contentSearch(inlineGrep.query)?.pattern == "TODO")
         #expect(QuerySplit.contentSearch(inlineGrep.query)?.q == "ext:swift")
         #expect(SearchURL.parse(inlineGrep.url) == inlineGrep)
     }
 
-    @Test func fromSearchWindowPreservesContentAndSymbolsWithoutInjectingLimit() {
+    @Test func parsesAndEncodesMatchOptionQueryItems() throws {
+        let all = SearchMatchOptions(matchCase: true, wholeWord: true, regex: true, searchInPath: true)
+        let built = SearchURL(query: "func\\s+open", mode: .content, interface: .window, options: all)
+        let parsed = try #require(SearchURL.parse(built.url))
+        #expect(parsed == built)
+        #expect(built.url.absoluteString.contains("case=1"))
+        #expect(built.url.absoluteString.contains("word=1"))
+        #expect(built.url.absoluteString.contains("regex=1"))
+        #expect(built.url.absoluteString.contains("path=1"))
+
+        // True/false spellings and default omission.
+        #expect(
+            parse("fsearch://search?q=foo&case=true&word=0&regex=false&path=1")?.options
+                == SearchMatchOptions(matchCase: true, wholeWord: false, regex: false, searchInPath: true)
+        )
+        #expect(!SearchURL(query: "foo").url.absoluteString.contains("case="))
+
+        // Reject malformed option values.
+        for bad in ["case=yes", "word=", "regex=2", "path=bogus"] {
+            #expect(parse("fsearch://search?q=foo&\(bad)") == nil)
+        }
+    }
+
+    @Test func fromSearchWindowPreservesContentAndSymbolsWithoutInjectingLimit() throws {
         let extChip = SearchFilterChip(kind: .ext, value: "swift")
-        let content = SearchURL.fromSearchWindow(query: "TODO", mode: .content, chips: [extChip])
+        let contentOpts = SearchMatchOptions(matchCase: true, regex: true)
+        let content = SearchURL.fromSearchWindow(query: "func\\s+open", mode: .content, options: contentOpts, chips: [extChip])
         #expect(content.mode == .content)
         #expect(content.interface == .window)
+        #expect(content.options == contentOpts)
         #expect(!content.query.contains("limit:1000"))
-        #expect(QuerySplit.split(content.query) == (pattern: "TODO", filters: "ext:swift"))
-        #expect(SearchURL.parse(content.url) == content)
+        #expect(QuerySplit.split(content.query) == (pattern: "func\\s+open", filters: "ext:swift"))
+        let parsedContent = try #require(SearchURL.parse(content.url))
+        #expect(parsedContent == content)
+        #expect(
+            SearchWindowQuery.compile(rawQuery: parsedContent.query, mode: parsedContent.mode, options: parsedContent.options)
+                == SearchWindowQuery.compile(rawQuery: "func\\s+open", mode: .content, options: contentOpts, chips: [extChip])
+        )
 
         let typeChip = SearchFilterChip(kind: .type, value: "code")
         let symbols = SearchURL.fromSearchWindow(query: "SearchModel limit:25", mode: .symbols, chips: [typeChip])

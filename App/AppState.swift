@@ -213,7 +213,8 @@ final class AppState: ObservableObject {
             panel.show(app: self, search: search)
         case .window:
             if panel.isVisible { panel.hide(returnFocus: false) }
-            _ = windows.openWindow(app: self, initialQuery: search.query, initialMode: search.mode)
+            _ = windows.openWindow(
+                app: self, initialQuery: search.query, initialMode: search.mode, initialOptions: search.options)
         }
     }
 

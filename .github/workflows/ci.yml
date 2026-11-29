@@ -243,36 +243,28 @@ jobs:
       # runner as the keys, so code from the build can still tamper with files or leave a
       # background process behind. Splitting build and sign into two jobs would remove that.
       - name: Check the environment before the keychain is unlocked
-        shell: /usr/bin/python3 -I {0}
+        shell: /bin/zsh -f -eo pipefail {0}
         run: |
-          import fnmatch, os, sys
-          bad_patterns = (
-              "DYLD_*",
-              "LD_*",
-              "BASH_ENV",
-              "ENV",
-              "BASH_FUNC_*",
-              "CDPATH",
-              "GIT_EXEC_PATH",
-              "GIT_CONFIG*",
-              "SSH_ASKPASS",
-              "DEVELOPER_DIR",
-              "TOOLCHAINS",
-          )
-          bad = 0
-          for name in os.environ:
-              if any(fnmatch.fnmatchcase(name, p) for p in bad_patterns):
-                  print(f"::error::{name} is set; an earlier step altered the environment")
-                  bad = 1
+          bad=0
+          for name in ${(k)parameters[(R)*export*]}; do
+            case "$name" in
+              DYLD_*|LD_*|BASH_ENV|ENV|BASH_FUNC_*|CDPATH|GIT_EXEC_PATH|GIT_CONFIG*|SSH_ASKPASS|DEVELOPER_DIR|TOOLCHAINS|ZDOTDIR)
+                print -r -- "::error::${name} is set; an earlier step altered the environment"
+                bad=1
+                ;;
+            esac
+          done
           # The signing steps reset PATH to /usr/bin:/bin:/usr/sbin:/sbin, so the system
           # copies of their tools are what run. The runner's own PATH (Homebrew first) is
           # not checked: a Homebrew shasum there is never called.
-          for t in ("xcrun", "security", "ditto", "shasum", "codesign", "hdiutil", "base64"):
-              p = f"/usr/bin/{t}"
-              if not (os.path.isfile(p) and os.access(p, os.X_OK)):
-                  print(f"::error::{p} is missing")
-                  bad = 1
-          sys.exit(bad)
+          for t in xcrun security ditto shasum codesign hdiutil base64; do
+            p="/usr/bin/$t"
+            if [[ ! -f "$p" || ! -x "$p" ]]; then
+              print -r -- "::error::${p} is missing"
+              bad=1
+            fi
+          done
+          exit "$bad"
       - name: Import signing certificate
         shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
         env:

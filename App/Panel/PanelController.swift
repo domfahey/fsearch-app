@@ -317,7 +317,7 @@ final class PanelController: PanelHost {
         switch command {
         case .settings: Self.openSettings()
         case .searchWindow:
-            if let app { SearchWindowManager.openWithMode(app, app.search.query, app.search.mode) }
+            if let app { SearchWindowManager.open(app, "") }
         }
         hide(returnFocus: false)
     }

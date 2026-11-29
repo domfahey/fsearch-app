@@ -307,25 +307,39 @@ extension AppTests {
             #expect(!PanelController.shouldRefreshOnPresent(reusingView: true, previousQuery: "old", nextQuery: "new"))
         }
 
-        @Test func runSearchWindowPreservesQueryAndMode() {
+        @Test func runSearchWindowOpensEmptyWhileAppMenuCarriesOverQueryAndMode() {
             let env = TestEnv()
             defer { env.tearDown() }
-            let saved = SearchWindowManager.openWithMode
-            var calls: [(query: String, mode: SearchMode)] = []
-            SearchWindowManager.openWithMode = { _, query, mode in calls.append((query, mode)) }
-            defer { SearchWindowManager.openWithMode = saved }
+            let savedOpen = SearchWindowManager.open
+            let savedOpenWithMode = SearchWindowManager.openWithMode
+            var openQueries: [String] = []
+            var carryCalls: [(query: String, mode: SearchMode)] = []
+            SearchWindowManager.open = { _, query in openQueries.append(query) }
+            SearchWindowManager.openWithMode = { _, query, mode in carryCalls.append((query, mode)) }
+            defer {
+                SearchWindowManager.open = savedOpen
+                SearchWindowManager.openWithMode = savedOpenWithMode
+            }
 
             let pc = PanelController()
             pc.show(app: env.app)
             defer { pc.hide(returnFocus: false) }
-            env.app.search.query = "needle"
-            env.app.search.mode = .content
+            // Typing "window" to surface AppCommand.searchWindow must not pre-fill "window" into the new window.
+            env.app.search.query = "window"
+            env.app.search.mode = .names
             pc.run(.searchWindow)
 
-            #expect(calls.count == 1)
-            #expect(calls.first?.query == "needle")
-            #expect(calls.first?.mode == .content)
+            #expect(openQueries == [""])
+            #expect(carryCalls.isEmpty)
             #expect(!pc.isVisible)
+
+            // Opening Search Window from the FSearch menu (⌘/) still carries over query and non-names mode.
+            env.app.search.query = "needle"
+            env.app.search.mode = .content
+            AppMenuActions.run(.searchWindow, app: env.app)
+            #expect(carryCalls.count == 1)
+            #expect(carryCalls.first?.query == "needle")
+            #expect(carryCalls.first?.mode == .content)
         }
 
         @Test func searchViewHandlePrecedence() {

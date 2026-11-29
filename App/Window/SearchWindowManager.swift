@@ -62,12 +62,14 @@ final class SearchWindowManager {
     ///   - app: Shared app state (used to create independent window backends, saved-search store, and Recents).
     ///   - initialQuery: Optional starting query carried over from the panel.
     ///   - initialMode: Optional starting search mode.
+    ///   - initialOptions: Optional starting match toggles (e.g. from a `fsearch://` URL).
     ///   - savedSearch: Optional saved search configuration to apply on open.
     ///   - inert: When true (unit-test host), keeps the window off-screen and non-key.
     /// - Returns: Identifier of the newly opened window.
     @discardableResult
     func openWindow(
         app: AppState, initialQuery: String = "", initialMode: SearchMode = .names,
+        initialOptions: SearchMatchOptions = SearchMatchOptions(),
         savedSearch: SavedSearch? = nil,
         inert: Bool = Presentation.inert
     ) -> UUID {
@@ -78,6 +80,7 @@ final class SearchWindowManager {
         } else {
             model.query = initialQuery
             model.mode = initialMode
+            model.options = initialOptions
         }
 
         let window = Self.makeWindow(inert: inert)
@@ -216,6 +219,9 @@ final class SearchWindowManager {
         if let win {
             if QuickLookSource.shared.isOwned(by: win) {
                 QuickLookSource.shared.close()
+                if QLPreviewPanel.sharedPreviewPanelExists(), let qlPanel = QLPreviewPanel.shared() {
+                    QuickLookSource.shared.detach(qlPanel, owner: win)
+                }
             }
             if let browser = win as? SearchBrowserWindow {
                 browser.keyBridge?.clear()
