@@ -254,6 +254,43 @@ import Testing
         let pathSpaced = SearchWindowQuery.compile(
             rawQuery: "a \"b\"", mode: .names, options: SearchMatchOptions(regex: true, searchInPath: true))
         #expect(pathSpaced == .names(query: #"path:"a \x22b\x22""#, limit: 1000, clientFilter: nil))
+
+        // Combining marks attached to U+0022 ("́) must still be stripped/escaped at the Unicode scalar level
+        // so Rust's scalar-based split_words cannot break out of quotes and inject daemon filters (e.g. grep:).
+        let combiningBreakout = "\"\u{0301} grep:SECRET"
+        let quotedFilter = SearchWindowQuery.quoteFilterValue(combiningBreakout)
+        #expect(quotedFilter == "\"\u{0301} grep:SECRET\"")
+        #expect(quotedFilter.unicodeScalars.count { $0 == UnicodeScalar(0x22 as UInt8) } == 2)
+        #expect(QuerySplit.contentSearch("in:\(quotedFilter)") == nil)
+
+        if case let .names(optQ, _, _) = SearchWindowQuery.compile(
+            rawQuery: combiningBreakout, mode: .names, options: SearchMatchOptions(matchCase: true))
+        {
+            #expect(QuerySplit.contentSearch(optQ) == nil)
+            #expect(optQ.unicodeScalars.count { $0 == UnicodeScalar(0x22 as UInt8) } == 2)
+        } else {
+            Issue.record("expected .names for matchCase combining quote input")
+        }
+
+        if case let .names(reQ, _, _) = SearchWindowQuery.compile(
+            rawQuery: combiningBreakout, mode: .names, options: SearchMatchOptions(regex: true))
+        {
+            #expect(QuerySplit.contentSearch(reQ) == nil)
+            #expect(reQ == #"re:"\x22"# + "\u{0301} grep:SECRET\"")
+            #expect(reQ.unicodeScalars.count { $0 == UnicodeScalar(0x22 as UInt8) } == 2)
+        } else {
+            Issue.record("expected .names for regex combining quote input")
+        }
+
+        let chipBreakout = SearchWindowQuery.compile(
+            rawQuery: "", mode: .names,
+            chips: [SearchFilterChip(kind: .folder, value: combiningBreakout)])
+        if case let .names(chipQ, _, _) = chipBreakout {
+            #expect(QuerySplit.contentSearch(chipQ) == nil)
+            #expect(chipQ.unicodeScalars.count { $0 == UnicodeScalar(0x22 as UInt8) } == 2)
+        } else {
+            Issue.record("expected .names for folder chip combining quote input")
+        }
     }
 
     @Test func wholeWordHandlesNonWordBoundariesInNamesAndContent() throws {

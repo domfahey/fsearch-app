@@ -243,28 +243,47 @@ jobs:
       # runner as the keys, so code from the build can still tamper with files or leave a
       # background process behind. Splitting build and sign into two jobs would remove that.
       - name: Check the environment before the keychain is unlocked
-        shell: /bin/zsh -f -eo pipefail {0}
+        shell: /usr/bin/perl -T {0}
         run: |
-          bad=0
-          for name in ${(k)parameters[(R)*export*]}; do
-            case "$name" in
-              DYLD_*|LD_*|BASH_ENV|ENV|BASH_FUNC_*|CDPATH|GIT_EXEC_PATH|GIT_CONFIG*|SSH_ASKPASS|DEVELOPER_DIR|TOOLCHAINS|ZDOTDIR)
-                print -r -- "::error::${name} is set; an earlier step altered the environment"
-                bad=1
-                ;;
-            esac
-          done
+          use strict;
+          use warnings;
+          my @bad_re = (
+            qr/^DYLD_/,
+            qr/^LD_/,
+            qr/^BASH_ENV$/,
+            qr/^ENV$/,
+            qr/^BASH_FUNC_/,
+            qr/^CDPATH$/,
+            qr/^GIT_EXEC_PATH$/,
+            qr/^GIT_CONFIG/,
+            qr/^SSH_ASKPASS$/,
+            qr/^DEVELOPER_DIR$/,
+            qr/^TOOLCHAINS$/,
+            qr/^ZDOTDIR$/,
+            qr/^PERL5/,
+            qr/^PERLLIB$/,
+          );
+          my $bad = 0;
+          for my $name (sort keys %ENV) {
+            for my $re (@bad_re) {
+              if ($name =~ $re) {
+                print "::error::${name} is set; an earlier step altered the environment\n";
+                $bad = 1;
+                last;
+              }
+            }
+          }
           # The signing steps reset PATH to /usr/bin:/bin:/usr/sbin:/sbin, so the system
           # copies of their tools are what run. The runner's own PATH (Homebrew first) is
           # not checked: a Homebrew shasum there is never called.
-          for t in xcrun security ditto shasum codesign hdiutil base64; do
-            p="/usr/bin/$t"
-            if [[ ! -f "$p" || ! -x "$p" ]]; then
-              print -r -- "::error::${p} is missing"
-              bad=1
-            fi
-          done
-          exit "$bad"
+          for my $t (qw(xcrun security ditto shasum codesign hdiutil base64)) {
+            my $p = "/usr/bin/$t";
+            if (!(-f $p && -x $p)) {
+              print "::error::${p} is missing\n";
+              $bad = 1;
+            }
+          }
+          exit $bad;
       - name: Import signing certificate
         shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
         env:

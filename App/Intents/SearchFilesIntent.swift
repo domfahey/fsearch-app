@@ -212,7 +212,11 @@ struct RunSavedSearchIntent: AppIntent {
         if case .grep = compiled, !contentAllowed {
             throw SearchFilesIntentError.contentSearchNotAllowed
         }
-        if QuerySplit.limit(saved.query) == nil && limit <= 0 {
+        let explicitLimit = Self.explicitLimit(for: saved)
+        let outputCap =
+            explicitLimit.map { min(max(0, $0), ShortcutSearch.maxLimit) }
+            ?? min(max(0, limit), ShortcutSearch.maxLimit)
+        guard outputCap > 0 else {
             return .result(value: [])
         }
         let paths: [String]
@@ -220,23 +224,43 @@ struct RunSavedSearchIntent: AppIntent {
         case .empty:
             paths = []
         case let .names(query, effectiveLimit, clientFilter):
-            let backend = SearchFilesIntent.backendFactory.withLock { $0 }()
-            let rawPaths = try await ShortcutSearch.runNames(
-                query: query, limit: effectiveLimit, backend: backend)
-            if let clientFilter {
-                paths = rawPaths.filter { clientFilter.matches(path: $0) }
-            } else {
-                paths = rawPaths
+            guard contentAllowed || QuerySplit.contentSearch(query) == nil else {
+                throw SearchFilesIntentError.contentSearchNotAllowed
             }
-        case let .grep(filters, pattern, grepMode, effectiveLimit):
+            let backend = SearchFilesIntent.backendFactory.withLock { $0 }()
+            if let clientFilter {
+                let fetchLimit = explicitLimit == nil ? ShortcutSearch.maxLimit : effectiveLimit
+                let rawPaths = try await ShortcutSearch.runNames(
+                    query: query, limit: fetchLimit, backend: backend)
+                paths = Array(rawPaths.filter { clientFilter.matches(path: $0) }.prefix(outputCap))
+            } else {
+                paths = try await ShortcutSearch.runNames(
+                    query: query, limit: outputCap, backend: backend)
+            }
+        case let .grep(filters, pattern, grepMode, _):
             let backend = SearchFilesIntent.backendFactory.withLock { $0 }()
             let reply = try await backend.grep(q: filters, pattern: pattern, mode: grepMode)
-            paths = Self.deduped(reply.files.map(\.path), limit: effectiveLimit)
+            paths = Self.deduped(reply.files.map(\.path), limit: outputCap)
         }
         return .result(value: paths.map { IntentFile(fileURL: URL(fileURLWithPath: $0)) })
     }
 
+    /// Reads an explicit `limit:` filter from the parsed filter portion of `saved.query` (ignoring quoted content patterns).
+    private static func explicitLimit(for saved: SavedSearch) -> Int? {
+        let trimmed = saved.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch saved.mode {
+        case .names:
+            if let inline = QuerySplit.contentSearch(trimmed) {
+                return QuerySplit.limit(inline.q)
+            }
+            return QuerySplit.limit(trimmed)
+        case .content, .symbols:
+            return QuerySplit.limit(QuerySplit.split(trimmed).filters)
+        }
+    }
+
     private static func deduped(_ paths: [String], limit: Int) -> [String] {
+        guard limit > 0 else { return [] }
         var seen: Set<String> = []
         var out: [String] = []
         out.reserveCapacity(min(paths.count, limit))

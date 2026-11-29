@@ -659,13 +659,13 @@ struct SearchWindowView: View {
         return false
     }
 
-    /// Row-level shortcuts (`↵`, `⌘↵`, `⌘C`, `⌘⇧C`, `⌘Y`, `⌘⌫`) stay disabled unless focus is in the results table
-    /// (never while editing text, in popovers, in preview-pane selectable text / Quick Look, or on toolbar buttons).
     /// Suppresses real AppKit `_NSPopoverWindow` presentation while the inert unit-test host is active (ADR 0007).
     static func popoverBinding(_ value: Binding<Bool>, inert: Bool = Presentation.inert) -> Binding<Bool> {
         Binding(get: { !inert && value.wrappedValue }, set: { value.wrappedValue = $0 })
     }
 
+    /// Row-level shortcuts (`↵`, `⌘↵`, `⌘C`, `⌘⇧C`, `⌘Y`, `⌘⌫`) stay disabled unless focus is in the results table
+    /// (never while editing text, in popovers, in preview-pane selectable text / Quick Look, or on toolbar buttons).
     static func rowShortcutsEnabled(
         searchFocused: Bool, popoverOpen: Bool, hasSelection: Bool, tableFocused: Bool = true
     ) -> Bool {

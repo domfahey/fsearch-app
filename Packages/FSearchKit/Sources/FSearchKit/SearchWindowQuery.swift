@@ -271,15 +271,32 @@ public enum SearchWindowQuery {
         return "\(left)(?:\(core))\(right)"
     }
 
+    private static func stripQuoteScalars(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 != UnicodeScalar(0x22 as UInt8) }))
+    }
+
+    private static func escapeQuoteScalars(_ text: String) -> String {
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(text.unicodeScalars.count)
+        for scalar in text.unicodeScalars {
+            if scalar == UnicodeScalar(0x22 as UInt8) {
+                out.append(contentsOf: "\\x22".unicodeScalars)
+            } else {
+                out.append(scalar)
+            }
+        }
+        return String(out)
+    }
+
     /// Quotes a filter value if it contains whitespace so the daemon's word splitter keeps it in one token.
     public static func quoteFilterValue(_ value: String) -> String {
-        let sanitized = value.replacingOccurrences(of: "\"", with: "")
+        let sanitized = stripQuoteScalars(value)
         guard sanitized.contains(where: \.isWhitespace) else { return sanitized }
         return "\"\(sanitized)\""
     }
 
     private static func quoteRegexFilterValue(_ pattern: String) -> String {
-        quoteFilterValue(pattern.replacingOccurrences(of: "\"", with: "\\x22"))
+        quoteFilterValue(escapeQuoteScalars(pattern))
     }
 
     private static func closeUnbalancedQuotes(_ text: String) -> String {
@@ -345,7 +362,7 @@ public enum SearchWindowQuery {
                 return .names(query: filterParts.joined(separator: " "), limit: effectiveLimit, clientFilter: nil)
             }
 
-            let terms = QuerySplit.words(plainText).map { $0.replacingOccurrences(of: "\"", with: "") }.filter { !$0.isEmpty }
+            let terms = QuerySplit.words(plainText).map(stripQuoteScalars).filter { !$0.isEmpty }
             guard let anchor = terms.max(by: { $0.count < $1.count }) else {
                 if !existingFilters.isEmpty { filterParts.append(existingFilters) }
                 let q = filterParts.joined(separator: " ")

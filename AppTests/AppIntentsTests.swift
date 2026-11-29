@@ -276,11 +276,14 @@ extension AppTests {
             #expect(env.daemon.searches == ["type:code mtime:<7d"])
 
             // User saved search with multi-word match options triggers ClientFilter.
+            // Even when limit (2) is smaller than the number of pre-filter daemon hits (3),
+            // RunSavedSearchIntent must fetch enough candidates before applying ClientFilter and cap after.
             let exactHit = env.file("alpha-beta.txt", "ok")
+            let exactHit2 = env.file("alpha-beta-2.txt", "ok2")
             let wrongCase = env.file("Alpha-beta.txt", "no")
             let notWholeWord = env.file("alpha_beta.txt", "no")
             env.daemon.onSearch = { _ in
-                SearchReply(tookUs: 50, hits: [Wire.hit(wrongCase), Wire.hit(notWholeWord), Wire.hit(exactHit)])
+                SearchReply(tookUs: 50, hits: [Wire.hit(wrongCase), Wire.hit(notWholeWord), Wire.hit(exactHit), Wire.hit(exactHit2)])
             }
             let filteredSaved = SavedSearch(
                 id: UUID(),
@@ -295,7 +298,7 @@ extension AppTests {
 
             let customIntent = RunSavedSearchIntent()
             customIntent.savedSearch = SavedSearchEntity(id: filteredSaved.id, name: filteredSaved.name)
-            customIntent.limit = 10
+            customIntent.limit = 1
             let customFiles = try #require(try await customIntent.perform().value)
             #expect(customFiles.map(\.fileURL) == [URL(fileURLWithPath: exactHit)])
             #expect(env.panel.shows == 0)
@@ -413,7 +416,10 @@ extension AppTests {
 
             let blankSaved = SavedSearch(id: UUID(), name: "Blank", query: "   ", mode: .names)
             let grepSaved = SavedSearch(id: UUID(), name: "Content", query: "let", mode: .content)
-            let restoreSearches = withSavedSearches([blankSaved, grepSaved])
+            let quotedLimitPattern = SavedSearch(id: UUID(), name: "Quoted Limit", query: #"TODO "limit:5""#, mode: .content)
+            let explicitZeroGrep = SavedSearch(id: UUID(), name: "Zero Limit", query: "TODO limit:0", mode: .content)
+            let inlineZeroGrep = SavedSearch(id: UUID(), name: "Inline Zero", query: "limit:0 grep:TODO", mode: .names)
+            let restoreSearches = withSavedSearches([blankSaved, grepSaved, quotedLimitPattern, explicitZeroGrep, inlineZeroGrep])
             defer { restoreSearches() }
             let allow = allowContentSearch(true)
             defer { allow() }
@@ -422,6 +428,23 @@ extension AppTests {
             zeroLimitIntent.savedSearch = SavedSearchEntity(id: grepSaved.id, name: grepSaved.name)
             zeroLimitIntent.limit = 0
             #expect(try #require(try await zeroLimitIntent.perform().value).isEmpty)
+
+            // Quoted "limit:5" is pattern text, not a filter, so limit = 0 must still return [] without running grep.
+            let quotedLimitZero = RunSavedSearchIntent()
+            quotedLimitZero.savedSearch = SavedSearchEntity(id: quotedLimitPattern.id, name: quotedLimitPattern.name)
+            quotedLimitZero.limit = 0
+            #expect(try #require(try await quotedLimitZero.perform().value).isEmpty)
+
+            // Explicit limit:0 returns [] consistently with ShortcutSearch (in both content and inline grep modes).
+            let explicitZero = RunSavedSearchIntent()
+            explicitZero.savedSearch = SavedSearchEntity(id: explicitZeroGrep.id, name: explicitZeroGrep.name)
+            explicitZero.limit = 25
+            #expect(try #require(try await explicitZero.perform().value).isEmpty)
+
+            let inlineZero = RunSavedSearchIntent()
+            inlineZero.savedSearch = SavedSearchEntity(id: inlineZeroGrep.id, name: inlineZeroGrep.name)
+            inlineZero.limit = 25
+            #expect(try #require(try await inlineZero.perform().value).isEmpty)
 
             let emptyIntent = RunSavedSearchIntent()
             emptyIntent.savedSearch = SavedSearchEntity(id: blankSaved.id, name: blankSaved.name)
