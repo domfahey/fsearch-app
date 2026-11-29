@@ -128,7 +128,8 @@ public final class SearchWindowModel {
     public func refresh() async {
         let halfTyped = !options.regex && QuerySplit.endsInHalfTypedFilter(query, mode: mode)
         let currentKey = RequestKey(query: query, mode: mode, options: options, chips: chips)
-        if halfTyped, phase != .loading, let prev = requestedKey, prev.mode == mode, prev.options == options, prev.chips == chips,
+        if halfTyped, phase != .loading || inflight?.isCancelled == false, let prev = requestedKey, prev.mode == mode,
+            prev.options == options, prev.chips == chips,
             QuerySplit.halfTypedExtends(query, answered: prev.query, mode: mode)
         {
             return

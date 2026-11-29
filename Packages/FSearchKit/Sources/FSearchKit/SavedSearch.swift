@@ -111,57 +111,67 @@ public final class SavedSearchStore: @unchecked Sendable {
 
     /// Loads all user-created saved searches; returns empty when unset or unreadable.
     public func load() -> [SavedSearch] {
-        lock.withLock {
-            guard let data = defaults.data(forKey: Self.storageKey),
-                let decoded = try? JSONDecoder().decode([SavedSearch].self, from: data)
-            else { return [] }
-            return decoded
-        }
+        lock.withLock { loadLocked() }
     }
 
     /// Saves `searches` to `UserDefaults`.
     public func save(_ searches: [SavedSearch]) {
-        lock.withLock {
-            let userOnly = searches.filter { !$0.isBuiltIn }
-            guard let data = try? JSONEncoder().encode(userOnly) else { return }
-            defaults.set(data, forKey: Self.storageKey)
-        }
+        lock.withLock { saveLocked(searches) }
     }
 
     /// Appends a new user saved search (trimmed name; ignores blank names) and persists.
     @discardableResult
     public func add(_ search: SavedSearch) -> [SavedSearch] {
         let trimmed = search.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return load() }
-        var copy = search
-        copy.name = trimmed
-        copy.isBuiltIn = false
-        var all = load()
-        all.append(copy)
-        save(all)
-        return all
+        return lock.withLock {
+            guard !trimmed.isEmpty else { return loadLocked() }
+            var copy = search
+            copy.name = trimmed
+            copy.isBuiltIn = false
+            var all = loadLocked()
+            all.append(copy)
+            saveLocked(all)
+            return all
+        }
     }
 
     /// Renames a user saved search by `id` (ignores blank names) and persists.
     @discardableResult
     public func rename(id: UUID, to newName: String) -> [SavedSearch] {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return load() }
-        var all = load()
-        if let idx = all.firstIndex(where: { $0.id == id }) {
-            all[idx].name = trimmed
-            save(all)
+        return lock.withLock {
+            var all = loadLocked()
+            guard !trimmed.isEmpty else { return all }
+            if let idx = all.firstIndex(where: { $0.id == id }) {
+                all[idx].name = trimmed
+                saveLocked(all)
+            }
+            return all
         }
-        return all
     }
 
     /// Removes the user saved search with `id` and persists.
     @discardableResult
     public func delete(id: UUID) -> [SavedSearch] {
-        var all = load()
-        all.removeAll { $0.id == id }
-        save(all)
-        return all
+        lock.withLock {
+            var all = loadLocked()
+            all.removeAll { $0.id == id }
+            saveLocked(all)
+            return all
+        }
+    }
+
+    private func loadLocked() -> [SavedSearch] {
+        guard let data = defaults.data(forKey: Self.storageKey),
+            let decoded = try? JSONDecoder().decode([SavedSearch].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
+    private func saveLocked(_ searches: [SavedSearch]) {
+        let userOnly = searches.filter { !$0.isBuiltIn }
+        guard let data = try? JSONEncoder().encode(userOnly) else { return }
+        defaults.set(data, forKey: Self.storageKey)
     }
 
     /// Removes all saved searches from `UserDefaults`.

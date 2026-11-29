@@ -81,6 +81,7 @@ public struct SearchFilterChip: Codable, Equatable, Hashable, Identifiable, Send
             SearchFilterChip(kind: .type, value: "video", title: String(localized: "Video", bundle: .module)),
             SearchFilterChip(kind: .type, value: "audio", title: String(localized: "Audio", bundle: .module)),
             SearchFilterChip(kind: .type, value: "archive", title: String(localized: "Archives", bundle: .module)),
+            SearchFilterChip(kind: .type, value: "font", title: String(localized: "Fonts", bundle: .module)),
             SearchFilterChip(kind: .type, value: "app", title: String(localized: "Apps", bundle: .module)),
         ]
     }
@@ -221,16 +222,14 @@ public enum SearchWindowQuery {
             while searchStart < haystack.endIndex,
                 let range = haystack.range(of: term, options: options, range: searchStart..<haystack.endIndex)
             {
-                let leftOK = range.lowerBound == haystack.startIndex || !isWordChar(haystack[haystack.index(before: range.lowerBound)])
-                let rightOK = range.upperBound == haystack.endIndex || !isWordChar(haystack[range.upperBound])
+                let leftOK =
+                    range.lowerBound == haystack.startIndex
+                    || !SearchWindowQuery.isWordChar(haystack[haystack.index(before: range.lowerBound)])
+                let rightOK = range.upperBound == haystack.endIndex || !SearchWindowQuery.isWordChar(haystack[range.upperBound])
                 if leftOK && rightOK { return true }
                 searchStart = haystack.index(after: range.lowerBound)
             }
             return false
-        }
-
-        private func isWordChar(_ ch: Character) -> Bool {
-            ch == "_" || ch.isLetter || ch.isNumber
         }
     }
 
@@ -256,10 +255,36 @@ public enum SearchWindowQuery {
         return out
     }
 
+    /// True if `ch` is a word character (letter, number, or underscore).
+    static func isWordChar(_ ch: Character) -> Bool {
+        ch == "_" || ch.isLetter || ch.isNumber
+    }
+
+    /// Wraps `core` in whole-word boundaries, using `\b` on word-character edges and non-consuming class boundaries
+    /// on non-word literal edges where `\b` would invert.
+    static func wholeWordWrap(_ core: String, literal: String?) -> String {
+        guard let literal, !literal.isEmpty else {
+            return "\\b(?:\(core))\\b"
+        }
+        let left = literal.first.map(isWordChar) == true ? "\\b" : "(?:^|[^\\p{L}\\p{N}_])"
+        let right = literal.last.map(isWordChar) == true ? "\\b" : "(?:$|[^\\p{L}\\p{N}_])"
+        return "\(left)(?:\(core))\(right)"
+    }
+
     /// Quotes a filter value if it contains whitespace so the daemon's word splitter keeps it in one token.
     public static func quoteFilterValue(_ value: String) -> String {
-        guard value.contains(where: \.isWhitespace) else { return value }
-        return "\"\(value.replacingOccurrences(of: "\"", with: ""))\""
+        let sanitized = value.replacingOccurrences(of: "\"", with: "")
+        guard sanitized.contains(where: \.isWhitespace) else { return sanitized }
+        return "\"\(sanitized)\""
+    }
+
+    private static func quoteRegexFilterValue(_ pattern: String) -> String {
+        quoteFilterValue(pattern.replacingOccurrences(of: "\"", with: "\\x22"))
+    }
+
+    private static func closeUnbalancedQuotes(_ text: String) -> String {
+        let quoteCount = text.unicodeScalars.count { $0 == UnicodeScalar(0x22 as UInt8) }
+        return quoteCount.isMultiple(of: 2) ? text : text + "\""
     }
 
     /// Compiles raw query text, search mode, match toggles, and active filter chips into a daemon request.
@@ -283,66 +308,70 @@ public enum SearchWindowQuery {
             // Inline grep:/content:/regex:/sym:/symbol: in names mode switches to content search.
             if let inline = QuerySplit.contentSearch(trimmed) {
                 guard !inline.pattern.isEmpty else { return .empty }
-                let mergedFilters = ([inline.q] + chipTokens).filter { !$0.isEmpty }.joined(separator: " ")
                 return compileGrep(
-                    pattern: inline.pattern, filters: mergedFilters, baseMode: inline.mode, options: options,
-                    defaultLimit: defaultLimit)
+                    pattern: inline.pattern, existingFilters: inline.q, chipTokens: chipTokens, baseMode: inline.mode,
+                    options: options, defaultLimit: defaultLimit)
             }
-            let combinedRaw = ([trimmed] + chipTokens).filter { !$0.isEmpty }.joined(separator: " ")
+            let combinedRaw = (chipTokens + [trimmed]).filter { !$0.isEmpty }.joined(separator: " ")
             guard !combinedRaw.isEmpty else { return .empty }
 
             let explicitLimit = QuerySplit.limit(combinedRaw)
             let effectiveLimit = min(max(1, explicitLimit ?? defaultLimit), SearchWindowQuery.defaultLimit)
 
-            // Fast path: no match toggles active — send the exact combined query straight to the daemon.
+            // Fast path: no match toggles active — send chips before user text so an unclosed quote cannot swallow chips.
             if !options.hasAnyOption {
                 return .names(query: combinedRaw, limit: effectiveLimit, clientFilter: nil)
             }
 
             // Separate daemon filter words from plain search terms.
-            let (plainText, existingFilters) = QuerySplit.split(trimmed)
+            let (plainText, rawExistingFilters) = QuerySplit.split(trimmed)
+            let existingFilters = rawExistingFilters.isEmpty ? "" : closeUnbalancedQuotes(rawExistingFilters)
             var filterParts: [String] = []
-            if !existingFilters.isEmpty { filterParts.append(existingFilters) }
             filterParts.append(contentsOf: chipTokens)
 
             guard !plainText.isEmpty else {
                 // Only filters/chips are present — match toggles have no text terms to transform.
+                if !existingFilters.isEmpty { filterParts.append(existingFilters) }
                 let q = filterParts.joined(separator: " ")
                 return q.isEmpty ? .empty : .names(query: q, limit: effectiveLimit, clientFilter: nil)
             }
 
             let filterKey = options.searchInPath ? "path" : "re"
             if options.regex {
-                let body = options.wholeWord ? "\\b(?:\(plainText))\\b" : plainText
+                let body = options.wholeWord ? wholeWordWrap(plainText, literal: nil) : plainText
                 let flagged = options.matchCase ? "(?-i)\(body)" : body
-                filterParts.append("\(filterKey):\(quoteFilterValue(flagged))")
+                filterParts.append("\(filterKey):\(quoteRegexFilterValue(flagged))")
+                if !existingFilters.isEmpty { filterParts.append(existingFilters) }
                 return .names(query: filterParts.joined(separator: " "), limit: effectiveLimit, clientFilter: nil)
             }
 
             let terms = QuerySplit.words(plainText).map { $0.replacingOccurrences(of: "\"", with: "") }.filter { !$0.isEmpty }
             guard let anchor = terms.max(by: { $0.count < $1.count }) else {
+                if !existingFilters.isEmpty { filterParts.append(existingFilters) }
                 let q = filterParts.joined(separator: " ")
                 return q.isEmpty ? .empty : .names(query: q, limit: effectiveLimit, clientFilter: nil)
             }
             if terms.count == 1 {
                 let escaped = regexEscape(anchor)
-                let body = options.wholeWord ? "\\b(?:\(escaped))\\b" : escaped
+                let body = options.wholeWord ? wholeWordWrap(escaped, literal: anchor) : escaped
                 let flagged = options.matchCase ? "(?-i)\(body)" : body
-                filterParts.append("\(filterKey):\(quoteFilterValue(flagged))")
+                filterParts.append("\(filterKey):\(quoteRegexFilterValue(flagged))")
+                if !existingFilters.isEmpty { filterParts.append(existingFilters) }
                 return .names(query: filterParts.joined(separator: " "), limit: effectiveLimit, clientFilter: nil)
             }
 
             // Multiple plain words with match toggles: narrow on the daemon using the longest term in `re:`/`path:`
             // (plus exact filename tokens when not searching full paths), then verify all terms client-side.
             let anchorEscaped = regexEscape(anchor)
-            let anchorBody = options.wholeWord ? "\\b(?:\(anchorEscaped))\\b" : anchorEscaped
+            let anchorBody = options.wholeWord ? wholeWordWrap(anchorEscaped, literal: anchor) : anchorEscaped
             let anchorFlagged = options.matchCase ? "(?-i)\(anchorBody)" : anchorBody
-            filterParts.append("\(filterKey):\(quoteFilterValue(anchorFlagged))")
+            filterParts.append("\(filterKey):\(quoteRegexFilterValue(anchorFlagged))")
             if !options.searchInPath {
                 for term in terms {
                     filterParts.append("'\(quoteFilterValue(term))")
                 }
             }
+            if !existingFilters.isEmpty { filterParts.append(existingFilters) }
             let client = ClientFilter(
                 terms: terms, matchCase: options.matchCase, wholeWord: options.wholeWord, searchInPath: options.searchInPath)
             return .names(query: filterParts.joined(separator: " "), limit: effectiveLimit, clientFilter: client)
@@ -350,26 +379,29 @@ public enum SearchWindowQuery {
         case .content, .symbols:
             let (pattern, existingFilters) = QuerySplit.split(trimmed)
             guard !pattern.isEmpty else { return .empty }
-            let mergedFilters = ([existingFilters] + chipTokens).filter { !$0.isEmpty }.joined(separator: " ")
             let baseMode: GrepMode = mode == .symbols ? .symbol : .literal
             return compileGrep(
-                pattern: pattern, filters: mergedFilters, baseMode: baseMode, options: options,
-                defaultLimit: defaultLimit)
+                pattern: pattern, existingFilters: existingFilters, chipTokens: chipTokens, baseMode: baseMode,
+                options: options, defaultLimit: defaultLimit)
         }
     }
 
     private static func compileGrep(
-        pattern: String, filters: String, baseMode: GrepMode, options: SearchMatchOptions, defaultLimit: Int
+        pattern: String, existingFilters: String, chipTokens: [String], baseMode: GrepMode, options: SearchMatchOptions,
+        defaultLimit: Int
     ) -> CompiledQuery {
-        let hasExplicitLimit = QuerySplit.hasLimitWord(filters)
-        let explicitLimit = QuerySplit.limit(filters)
+        let hasExplicitLimit = QuerySplit.hasLimitWord(existingFilters)
+        let explicitLimit = QuerySplit.limit(existingFilters)
         let effectiveLimit = min(max(1, explicitLimit ?? defaultLimit), SearchWindowQuery.defaultLimit)
-        let grepFilters: String
+        var filterParts: [String] = []
         if !hasExplicitLimit {
-            grepFilters = filters.isEmpty ? "limit:\(effectiveLimit)" : "\(filters) limit:\(effectiveLimit)"
-        } else {
-            grepFilters = filters
+            filterParts.append("limit:\(effectiveLimit)")
         }
+        filterParts.append(contentsOf: chipTokens)
+        if !existingFilters.isEmpty {
+            filterParts.append(closeUnbalancedQuotes(existingFilters))
+        }
+        let grepFilters = filterParts.joined(separator: " ")
         if baseMode == .symbol {
             return .grep(filters: grepFilters, pattern: pattern, mode: .symbol, limit: effectiveLimit)
         }
@@ -377,8 +409,9 @@ public enum SearchWindowQuery {
         guard useRegex else {
             return .grep(filters: grepFilters, pattern: pattern, mode: .literal, limit: effectiveLimit)
         }
-        let core = (baseMode == .regex || options.regex) ? pattern : regexEscape(pattern)
-        let bounded = options.wholeWord ? "\\b(?:\(core))\\b" : core
+        let isRegex = baseMode == .regex || options.regex
+        let core = isRegex ? pattern : regexEscape(pattern)
+        let bounded = options.wholeWord ? wholeWordWrap(core, literal: isRegex ? nil : pattern) : core
         let flagged = options.matchCase ? "(?-i)\(bounded)" : "(?i)\(bounded)"
         return .grep(filters: grepFilters, pattern: flagged, mode: .regex, limit: effectiveLimit)
     }
