@@ -13,7 +13,7 @@ Open **Settings…** from the menu-bar icon, from the FSearch menu (⌘/, then *
 | Open content results in | Default app, or an installed editor | Default app | The editor that opens a matching line at its line number. See [Open results in your editor](../how-to/open-results-in-your-editor.md). |
 | Debug mode | On or off | Off | Shows the debug dot, timings, Index Details and Search Log. Turning it off deletes the search log. See [Turn on debug mode](../how-to/turn-on-debug-mode.md). |
 | Open FSearch at login | On or off | Off | Opens the app when you log in, using a Login Item. Shows the real status: on, waiting for approval (with a button that opens Login Items), or off. A failure appears under the switch. |
-| Allow Shortcuts to search inside files | On or off | Off | Lets the **Search Files** action in Shortcuts use **Inside Files** and **Definitions**, and content filters such as `grep:`. File name searches always work. Turn it on only if you trust every shortcut that uses the action. See [Shortcuts](shortcuts.md#searching-inside-files). |
+| `Allow Shortcuts to search inside files` | On or off | Off | Lets the **Search Files** and **Run Saved Search** actions in Shortcuts use **Inside Files** and **Definitions**, and content filters such as `grep:`. File name searches always work. Turn it on only if you trust every shortcut that uses those actions. See [Shortcuts](shortcuts.md#searching-inside-files). |
 
 ### Updates
 
@@ -54,7 +54,7 @@ The app keeps its settings in its standard preferences file, `~/Library/Preferen
 | `onboarded` | Bool | Whether the welcome window is finished. While false, the menu shows **Finish Setup…**. |
 | `skippedFullDiskAccess` | Bool | Whether you pressed **Skip for now** on the Full Disk Access step. |
 | `dismissedFullDiskAccessReminder` | Bool | Whether you chose **Don't Remind Me** on the menu-bar Full Disk Access reminder shown after skipping. |
-| `recentPaths` | List of strings | The files you opened from the panel, newest first. Up to 16 are kept. The empty panel shows up to 8 that still exist. |
+| `recentPaths` | List of strings | The files you opened from the launcher panel or Search Window, newest first. Up to 16 are kept. The empty panel shows up to 8 that still exist. |
 | `helperIdentity` | String | The build, size and modification time of the bundled helper last seen running, used to restart it once after an app update. |
 | `helperRecoverySuspended` | Bool | Set by **Remove Background Helper and Data…** so automatic recovery stays off across relaunches until explicit setup runs again. |
 | `updateReminderVisible` | Bool | Whether a scheduled update reminder was showing in the menu bar, so a relaunch checks again in the background. |
@@ -67,7 +67,7 @@ These are not settings:
 
 - The panel is 680 by 460 points and opens on the screen where the mouse is.
 - Reopening the panel within 60 seconds resumes your last query.
-- Name searches return up to 50 results unless the query has `limit:`. The panel shows at most 1000. See [Known limitations](limitations.md#the-50-result-cap).
+- Launcher Panel name searches return up to 50 results unless the query has `limit:` (up to 1,000); Search Window queries default to up to 1,000 results. See [Known limitations](limitations.md#the-50-result-cap).
 - The search log keeps 10,000 searches, and drops any older than 7 days.
 
 ## See also

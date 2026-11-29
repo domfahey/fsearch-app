@@ -17,11 +17,11 @@ PDF, Word (`.docx`) and Pages files are not read. They are still found by name. 
 
 Name search ignores case for the letters A to Z only. It does not fold case for other letters, such as `É` and `é`, so they may not match.
 
-Accented names are found in both forms. macOS can store an accented letter as one character or as a letter plus a combining mark. When a name query has an accented letter, the panel also searches the other form and merges the results. So `café` finds a file that a Mac app stored in either form.
+Accented names are found in both forms. macOS can store an accented letter as one character or as a letter plus a combining mark. When a name query has an accented letter, both the panel and the Search Window also search the other form and merge the results. So `café` finds a file that a Mac app stored in either form.
 
 ## The 50-result cap
 
-Name searches return up to 50 results. Add `limit:` to ask for more or fewer, for example `invoice limit:200`. The panel shows at most 1000 results. In a search inside files, `limit:` limits how many files are returned. To see fewer, narrower results, add words or filters such as `ext:` and `in:`.
+In the Launcher Panel, name searches return up to 50 results by default; add `limit:` to ask for more or fewer, for example `invoice limit:200` (the panel shows at most 1,000 results). The Everything-style Search Window defaults to up to 1,000 results per query (server-side paging beyond 1,000 rows is tracked in [ADR 0021](../adr/0021-daemon-fork-vs-upstream-strategy.md)). In a search inside files, `limit:` limits how many files are returned. To see fewer, narrower results, add words or filters such as `ext:` and `in:`.
 
 ## The 250 ms budget for content search
 

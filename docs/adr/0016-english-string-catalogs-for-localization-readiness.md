@@ -32,3 +32,5 @@ Keep one English String Catalog per module: `App/Resources/Localizable.xcstrings
 ## Amendment
 
 2026-11-27: Added full translations for 7 additional locales—Japanese (`ja`), Simplified Chinese (`zh-Hans`), Spanish (`es`), French (`fr`), German (`de`), Korean (`ko`), and Brazilian Portuguese (`pt-BR`)—across both `App/Resources/Localizable.xcstrings` and `Packages/FSearchKit/Sources/FSearchKit/Resources/Localizable.xcstrings`. `LocalizationTests` in both `FSearchKitTests` and `AppTests` now verify all 8 locales are translated and compiled into the app and package bundles. The String Catalog architecture above stands.
+
+2026-11-29: Added an automated 8-locale String Catalog lint gate via `scripts/check-strings.sh` (covered by `scripts/test-check-strings.sh`) and wired it into both `make lint` in `Makefile` and the `lint` job in `.github/workflows/ci.yml`. Both `App/Resources/Localizable.xcstrings` and `Packages/FSearchKit/Sources/FSearchKit/Resources/Localizable.xcstrings` must now have zero `stale` keys and non-empty `translated` entries for all 8 locales (`de`, `en`, `es`, `fr`, `ja`, `ko`, `pt-BR`, `zh-Hans`) on every translatable key.

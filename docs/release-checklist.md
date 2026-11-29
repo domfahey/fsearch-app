@@ -10,7 +10,7 @@ Follow the sections in order. Do the setup once, then repeat "Cut a release" for
 - [ ] Back up the private key: `generate_keys -x fsearch-sparkle-private.key` exports it from the Keychain. Keep the file in a password manager, never in the repo. If you lose it, existing installs cannot update. Restore it on another Mac with `generate_keys -f fsearch-sparkle-private.key`.
 - [ ] Install a Developer ID Application certificate, then `export DEVELOPER_ID="Developer ID Application: Your Name (TEAMID)"`.
 - [ ] Store notary credentials: `xcrun notarytool store-credentials fsearch-notary`.
-- [ ] Set up the GitHub Pages site behind `SUFeedURL` (`https://domfahey.github.io/fsearch-app/appcast.xml`). Serve it from the root of a `gh-pages` branch, so `appcast.xml` sits at the top level.
+- [ ] GitHub Pages is set up behind `SUFeedURL` (`https://domfahey.github.io/fsearch-app/appcast.xml`, served from the root of `gh-pages`; only `appcast.xml` remains to be published on the first release).
 - [ ] For tag builds in CI, add these secrets to the `release` environment: `DEVELOPER_ID`, `DEVELOPER_ID_CERT_P12_BASE64`, `DEVELOPER_ID_CERT_PASSWORD`, `KEYCHAIN_PASSWORD`, `NOTARY_API_KEY_P8_BASE64` (the `.p8` file, base64), `NOTARY_API_KEY_ID` and `NOTARY_API_ISSUER_ID`.
 
 ## Cut a release
@@ -56,7 +56,12 @@ Run these on a real Mac, on the DMG from step 3.
 - [ ] Open at a line works in Zed, Sublime Text and BBEdit. These are untested so far.
 - [ ] Reopening the panel within 60 seconds restores the previous selection, and focus returns to the previously active app when the panel hides.
 - [ ] With the CLI's daemon running (`fsearch install --login`), the app uses it and does not start a second one.
-- [ ] Debug mode on: the search log fills. **Clear Log** empties it. Turning debug mode off removes the file.
+- [ ] Debug mode on: the search log fills across both the panel and Search Windows. **Clear Log** empties it. Turning debug mode off removes the file.
+- [ ] Search Window & preview pane: embedded `QLPreviewView` loads previews cleanly under Hardened Runtime and releases audio/video playback immediately when toggling `⌥⌘P`, switching selection, or closing the window.
+- [ ] Search Window multi-window & actions: `⌘N` opens independent Search Windows; `⌘C` (Copy Path, table-focused), `⌘⇧C` (Copy File), `⌘Y` (Quick Look with selection follow and Trash close), `⌘⌫` (Trash), and context-menu **Open With** work on single and multi-selections.
+- [ ] Search Window Saved Searches: saving, renaming (**Rename…**), and deleting user Saved Searches in the sidebar sync across open windows and persist across app relaunches.
+- [ ] UI switcher & URL scheme: **Settings → Search interface** switches the global shortcut, menu-bar **Search…**, reopen, and default `fsearch://` handling between Classic Panel and Search Window; `open 'fsearch://search?q=test&ui=window'` opens a Search Window directly and **Copy Search Link** round-trips.
+- [ ] Shortcuts: **Search Files** and **Run Saved Search** return results in File Names mode on macOS 15+ and refuse content searches while **Allow Shortcuts to search inside files** is off.
 - [ ] Upgrade over the previous version through Sparkle: Full Disk Access is still on, and the index was not rebuilt.
 - [ ] Update test, before you publish to everyone: build a copy with a lower version (`xcodebuild ... CURRENT_PROJECT_VERSION=0`, or edit the built app's `CFBundleVersion`), install it, run `defaults delete com.domfahey.fsearch SULastCheckTime` and launch it. The update must be offered, install and relaunch. With FSearch in the background, a scheduled check changes the menu-bar icon and shows **Update Available…** instead of a window.
 

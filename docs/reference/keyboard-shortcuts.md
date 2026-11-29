@@ -6,7 +6,7 @@ This page lists every keyboard shortcut in FSearch for Mac.
 
 | Key | Action |
 |---|---|
-| ⌥Space (default) | Show or hide the launcher panel. You can change it in Settings. See [Change the hotkey](../how-to/change-the-hotkey.md). |
+| ⌥Space (default) | Show or hide your chosen default search interface (Launcher Panel or Search Window). You can change it in Settings. See [Change the hotkey](../how-to/change-the-hotkey.md). |
 
 ## In the panel
 
@@ -135,7 +135,7 @@ When an update is waiting, **Update Available…** is the first item, above any 
 
 ## In the Search Window
 
-Open one or more independent Search Windows from the menu bar (**New Search Window…**), from the panel's FSearch menu (`⌘/` → **Search Window…**), or by typing `window` in the panel.
+Open one or more independent Search Windows from the menu bar (**New Search Window…**), from the panel's FSearch menu (`⌘/` → **Search Window…**), by typing `window` in the panel, via `fsearch://search?ui=window`, or as your default interface in **Settings → Search interface**.
 
 | Key | Action |
 |---|---|
@@ -144,9 +144,17 @@ Open one or more independent Search Windows from the menu bar (**New Search Wind
 | ⌥⌘P | Show or hide the Quick Look preview pane |
 | ↵ | Open selected files (or reveal launchables in Finder; use context menu or preview **Open** to launch them directly; open content hits at the matching line in your chosen editor) |
 | ⌘↵ | Reveal all selected files in Finder |
-| ⌘⇧C | Copy selected files |
-| ⌘Y | Quick Look the selected file |
-| ⌘⌫ | Move selected files to the Trash |
+| ⌘C | Copy Path(s) of selected rows (newline-separated when multiple rows are selected; active when the results table has focus so `⌘C` still copies text in the search field or preview pane) |
+| ⌘⇧C | Copy selected files to the pasteboard |
+| ⌘Y | Toggle Quick Look on the selected file. While Quick Look is open for a Search Window, changing the table selection updates the preview automatically. |
+| ⌘⌫ | Move selected files to the Trash (and close Quick Look if the previewed file was trashed) |
+
+Notes:
+
+- Row shortcuts (`↵`, `⌘↵`, `⌘C`, `⌘⇧C`, `⌘Y`, `⌘⌫`) stay disabled unless focus is in the results table and no popover is open.
+- Right-click any row (or selection) in the results table for **Open**, **Open With**, **Reveal in Finder**, **Quick Look** (switches an open preview to the selected file without closing it), **Copy Path**, **Copy File**, **Open Folder in Terminal**, and **Move to Trash**.
+- In the sidebar under **Saved Searches**, right-click any saved search for **Rename…** or **Delete**.
+- Click the link button (**Copy Search Link**) in the toolbar to copy a `fsearch://search?...&ui=window` link for the current query, mode, match toggles, and active filter chips.
 
 ## See also
 

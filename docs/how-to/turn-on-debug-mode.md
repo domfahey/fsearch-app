@@ -12,7 +12,7 @@ Do either of these:
 While debug mode is on:
 
 - A small orange dot shows in the panel's search field.
-- The panel footer shows the daemon's time and the number of results, such as `1.4 ms · 50 results`.
+- The panel footer shows the daemon's time and the number of results, such as `1.4 ms · 50 results`. (The Search Window shows daemon timing in its status bar unconditionally, even when debug mode is off.)
 - The menu gains **Index Details…** and **Search Log…**.
 
 ## Index Details
@@ -38,11 +38,11 @@ The menu-bar **Fix…** item also opens this window. See [Troubleshooting](../re
 
 ## Search Log
 
-Open **Search Log…** from the menu. It lists each search this app makes: time, mode (names, content or symbols), query, result count, the daemon's time, the round trip, and any error. Use **Filter** to find a query, **Export…** to save the rows as JSON lines, and **Clear Log** to empty it.
+Open **Search Log…** from the menu. It lists each search this app makes across both the launcher panel and Search Windows: time, mode (names, content or symbols), query, result count, the daemon's time, the round trip, and any error. Use **Filter** to find a query, **Export…** to save the rows as JSON lines, and **Clear Log** to empty it.
 
 ## Privacy
 
-- The log records only searches made in the panel (including `fsearch://search`). It does not see searches from the CLI, background Shortcuts (**Search Files**) runs, or other tools.
+- The log records only searches made in the launcher panel and Search Window (including `fsearch://search`). It does not see searches from the CLI, background Shortcuts (**Search Files** or **Run Saved Search**) runs, or other tools.
 - It is saved on your Mac in `~/Library/Logs/FSearch/searches.jsonl` and never sent anywhere.
 - It keeps the last 10,000 searches, and drops any older than 7 days.
 - Turning debug mode off deletes the log and closes the debug windows.

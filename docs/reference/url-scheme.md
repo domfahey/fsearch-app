@@ -1,6 +1,6 @@
 # URL scheme
 
-FSearch for Mac registers the `fsearch://` URL scheme so you can open the launcher panel pre-filled with a query from scripts, Shortcuts, browser bookmarks or other launchers.
+FSearch for Mac registers the `fsearch://` URL scheme so you can open either your configured search interface (or a specific UI via `ui=`) pre-filled with a query from scripts, Shortcuts, browser bookmarks or other launchers.
 
 ## Format
 
@@ -48,18 +48,27 @@ Find symbol definitions for `SearchModel`:
 open 'fsearch://search?q=SearchModel&mode=symbols'
 ```
 
+Open a Search Window directly (regardless of the default in Settings):
+
+```sh
+open 'fsearch://search?q=invoice%20ext%3Apdf&ui=window'
+```
+
+In the Search Window toolbar, click the link button (**Copy Search Link**) to copy a `fsearch://search?...&ui=window` URL that preserves your current query, search mode, match toggles, and active filter chips.
+
 ## Encoding notes
 
 - Use standard percent-encoding (`%20` for spaces, `%23` for `#`, `%26` for `&`, `%3D` for `=`).
 - `+` stays a literal plus sign rather than becoming a space, so names and regular expressions like `c++` or `re:a+b` keep working.
-- If `q` or `mode` appears more than once, the last value wins (every `mode` parameter must still be a recognized mode). Unknown query parameters and URL fragments are ignored.
+- If `q`, `mode`, or `ui` appears more than once, the last value wins (every `mode` and `ui` parameter must still be a recognized value). Unknown query parameters and URL fragments are ignored.
 
 ## Behavior and safety
 
-- Opening a valid `fsearch://search` URL brings up the launcher panel with that query and mode and resets the selection to the top row, replacing any query from the 60-second resume window. If the panel is already open, it stays open and updates in place.
+- When targeting the launcher panel (either via **Settings → Search interface** or `&ui=panel`), opening a valid `fsearch://search` URL brings up the panel with that query and mode and resets the selection to the top row, replacing any query from the 60-second resume window. If the panel is already open, it stays open and updates in place.
+- When targeting the Search Window (either via **Settings → Search interface** or `&ui=window`), FSearch hides the launcher panel if it is open and opens a new Search Window pre-filled with the query and mode.
 - A URL never opens, reveals, moves or modifies files on its own — it only fills the search field and shows results.
 - A URL cannot trigger an open by accident. After a URL opens the panel, ↵, ⌘↵ and ⌘1 to ⌘9 are ignored for half a second (0.5 s), so a keypress meant for the app you were in does not open the selected row. Arrow keys, typing, Esc and the other keys work at once. Opening the panel with the hotkey or the menu does not start this wait. See [Keyboard shortcuts](keyboard-shortcuts.md#in-the-panel).
-- Unrecognized schemes, hosts, extra path segments, credentials, ports or unknown `mode` values are ignored without opening the panel.
+- Unrecognized schemes, hosts, extra path segments, credentials, ports, unknown `mode` values, or unknown `ui` values are ignored without opening either interface.
 - Line breaks and tabs are replaced with spaces, control characters are removed, and queries are capped at 1000 Unicode scalars without splitting multi-scalar characters.
 
 ## See also
