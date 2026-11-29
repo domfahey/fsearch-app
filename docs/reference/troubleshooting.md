@@ -16,7 +16,7 @@ The app cannot reach the search daemon. It restarts the daemon it registered its
 
 ## "Indexing your disk… results will appear shortly"
 
-The fsearch daemon is building its first index. Results appear when it finishes, usually within a minute or so. The panel keeps checking by itself. Searching works as soon as the index is ready.
+The fsearch daemon is building its first index. Results appear when it finishes, usually within a minute or so. Both the launcher panel and Search Window keep checking by themselves. Searching works as soon as the index is ready.
 
 If it never finishes, open Index Details: while initial indexing is running it shows **Indexing…**; once the initial scan finishes, it switches to the **Index** stats (entries, folders and pending changes), followed by a **Content index** section (files, segments, size and files waiting to be indexed). If it stays stuck on **Indexing…**, check the unified log below or `daemon.log` (when using the CLI daemon).
 
@@ -92,8 +92,8 @@ Search inside files reads only text and code files up to 1 MB under your home fo
 | The file is in Desktop, Documents, Downloads, Mail or iCloud Drive | Turn on Full Disk Access. See [Grant Full Disk Access](../how-to/grant-full-disk-access.md). |
 | The name has accented letters | Accented names are found in both Unicode forms. Case folding covers A to Z only, so `É` and `é` may not match. If the name is still not found, search for a part of it without the accented letter. See [Known limitations](limitations.md#case-folding-and-accented-names). |
 | The file was only just created | Wait a moment and search again. The daemon watches for changes, and Index Details shows pending changes. |
-| The file is on an external drive | External drives are untested and probably not indexed. See [Known limitations](limitations.md). |
-| There are more than 50 matches | Name searches show up to 50. Add `limit:` (the panel shows at most 1000), or add words or filters to narrow the search. |
+| The file is on an external drive | The pinned daemon skips `/Volumes` without Full Disk Access and never crosses mount points even with Full Disk Access, so external drives, disk images, and network shares are not indexed. See [Known limitations](limitations.md#external-drives). |
+| There are more than 50 matches | Launcher Panel name searches show up to 50 results by default (Search Window shows up to 1,000). Add `limit:` (up to 1,000), or add words or filters to narrow the search. |
 | A `!word` is in the query | `!word` drops a file when its name or any parent folder name contains the word. |
 
 ## Index Details says "Follower"

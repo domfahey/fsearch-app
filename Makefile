@@ -80,6 +80,8 @@ doctor: ## Check developer prerequisites; non-zero if a required one is missing
 		else bad "rust target $$t missing" "rustup target add $$t"; fi; \
 	done; \
 	if command -v xcodegen >/dev/null 2>&1; then ok "xcodegen"; else bad "xcodegen missing" "brew install xcodegen"; fi; \
+	if command -v python3 >/dev/null 2>&1 && pv=$$(python3 --version 2>/dev/null); then ok "$$pv"; \
+	else bad "python3 missing" "install Xcode Command Line Tools (xcode-select --install)"; fi; \
 	hp=$$(git config core.hooksPath || true); \
 	if [ "$$hp" = "scripts/hooks" ]; then ok "git hooks installed"; else bad "git hooks not installed" "make hooks"; fi; \
 	if [ -x Vendor/fsearch ]; then \
@@ -158,7 +160,7 @@ type: Vendor/fsearch project ## Warnings-as-errors package build, plus app warni
 
 check: lint type test ## lint, type, test
 
-ci: check ## Run locally what CI runs: check plus the 95% kit and app unit coverage gates
+ci: lint type ## Run locally what CI runs: lint, type, and the 95% kit and app unit coverage gates
 	$(Q)scripts/coverage.sh --kit-only --min 95
 	$(Q)scripts/coverage.sh --unit-only --min 95
 

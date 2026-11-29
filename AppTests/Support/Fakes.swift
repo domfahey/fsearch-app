@@ -230,6 +230,8 @@ final class FakeWorkspace: Workspace {
     /// Paths that don't exist. Any other path that isn't on disk either is a
     /// plain file, so tests can use made-up paths like /p/x.txt.
     var missing: Set<String> = []
+    /// When true (default), paths absent from disk fall back to `FileInfo()` so tests can use made-up paths like /p/x.txt.
+    var allowSyntheticFiles = true
     /// Canned `FileInfo` overrides by path (checked after `missing`, before disk).
     var fileInfos: [String: FileInfo] = [:]
     var trashError: Error?
@@ -269,7 +271,7 @@ final class FakeWorkspace: Workspace {
     func fileInfo(atPath path: String) -> FileInfo? {
         if missing.contains(path) { return nil }
         if let info = fileInfos[path] { return info }
-        return FileInfo.onDisk(path) ?? FileInfo()
+        return FileInfo.onDisk(path) ?? (allowSyntheticFiles ? FileInfo() : nil)
     }
 
     func isTrustedApp(at app: URL, requirement: String) -> Bool {
@@ -396,6 +398,19 @@ final class TestEnv {
         d.removePersistentDomain(forName: name)
         d.synchronize()
         return d
+    }
+
+    /// Creates an isolated temp-backed defaults suite and a `tearDown` closure that empties it and deletes its plist.
+    nonisolated static func makeSuite() -> (defaults: UserDefaults, tearDown: () -> Void) {
+        let name = unitSuite
+        let defaults = emptySuite(name)
+        return (
+            defaults,
+            {
+                _ = emptySuite(name)
+                deletePlist(name)
+            }
+        )
     }
 
     nonisolated static func deletePlist(_ name: String) {

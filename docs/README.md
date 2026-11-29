@@ -1,6 +1,6 @@
 # FSearch for Mac documentation
 
-FSearch for Mac is a menu-bar launcher for the [fsearch](https://github.com/noahdunnagan/fsearch) file-search daemon by Noah Dunnagan. Press a shortcut, type, and open any file on your Mac, by name, or by what is inside text and code files.
+FSearch for Mac is a menu-bar launcher and Everything-style Search Window for the [fsearch](https://github.com/noahdunnagan/fsearch) file-search daemon by Noah Dunnagan. Press a shortcut, type, and open any file on your Mac, by name, or by what is inside text and code files.
 
 These docs are grouped by what you want to do.
 

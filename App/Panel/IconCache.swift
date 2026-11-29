@@ -10,7 +10,7 @@ final class IconCache {
     private let byType = NSCache<NSString, NSImage>()
     private let byPath = NSCache<NSString, NSImage>()
 
-    init(typeLimit: Int = 256, pathLimit: Int = 512) {
+    init(typeLimit: Int = 256, pathLimit: Int = 2048) {
         byType.countLimit = typeLimit
         byPath.countLimit = pathLimit
     }

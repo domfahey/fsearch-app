@@ -232,8 +232,8 @@ extension AppTests {
         @Test func restartReregistersOnlyItsOwnHelper() async {
             let h = FakeHelper(.enabled)
             let d = StubDaemon()
-            // The old daemon answers twice more, then goes away.
-            d.onPing = { $0 <= 2 }
+            // Ping #1 is the pre-restart ownership check; the stop-wait loop then sees two answers before exiting.
+            d.onPing = { $0 <= 3 }
             let clock = FakeClock()
             let m = manager(h, d, clock: clock)
             await m.restart()
@@ -331,6 +331,51 @@ extension AppTests {
             #expect(m.ownsDaemon && m.connectedPeer == nil)
         }
 
+        /// Stale cached `.ours` peer with no socket.lock must be refreshed via ping before `restart()` decides ownership.
+        @Test func restartRefreshesStalePeerBeforeUnregistering() async {
+            let h = FakeHelper(.enabled)
+            let d = StubDaemon()
+            let peer = PeerBox(.ours)
+            // Live CLI daemon answers on the socket and updates peer identity to `.other`.
+            d.onPing = { _ in
+                peer.set(.other)
+                return true
+            }
+            let m = DaemonManager(
+                client: d, service: h, cliAgentInstalled: { false }, clock: FakeClock().clock,
+                socketHolder: { .none }, peer: { peer.get() }, defaults: TestEnv.emptySuite(TestEnv.unitSuite))
+            await m.restart()
+            #expect(d.pings == 1)
+            #expect(h.unregistered == 0 && h.registered == 0)
+            #expect(!m.ownsDaemon)
+            #expect(m.dataOwnership == .otherDaemon)
+            #expect(m.state == .running(Wire.status()))
+        }
+
+        /// When our enabled helper already exited with no socket.lock, `restart()` refreshes the stale `.ours` peer to `nil`
+        /// before checking ownership, keeping `dataOwnership` safe (`.unconfirmed`) while still recovering the helper.
+        @Test func restartRefreshesStalePeerWhenHelperExited() async {
+            let h = FakeHelper(.enabled)
+            let d = StubDaemon()
+            let peer = PeerBox(.ours)
+            d.onPing = { _ in
+                peer.set(nil)
+                return false
+            }
+            let m = DaemonManager(
+                client: d, service: h, cliAgentInstalled: { false }, clock: FakeClock().clock,
+                socketHolder: { .none }, peer: { peer.get() }, defaults: TestEnv.emptySuite(TestEnv.unitSuite))
+            var ownershipAtUnregister: DataOwnership?
+            h.onUnregister = { ownershipAtUnregister = m.dataOwnership }
+            await m.restart()
+            #expect(ownershipAtUnregister == .unconfirmed)
+            #expect(d.pings == 2)
+            #expect(m.connectedPeer == nil)
+            #expect(m.dataOwnership == .unconfirmed)
+            #expect(m.ownsDaemon)
+            #expect(h.unregistered == 1 && h.registered == 1)
+        }
+
         /// The invariant: a running CLI daemon is never stopped, replaced or taken over,
         /// whether or not our login item is enabled, by restart or start.
         @Test(arguments: [DaemonPlan.ServiceStatus.enabled, .notRegistered, .requiresApproval, .notFound])
@@ -380,12 +425,13 @@ extension AppTests {
         // MARK: item 15, a helper left running across an app update
 
         @Test func anUpdatedHelperOfOursIsRestartedOnce() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("1:10:5", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             let d = StubDaemon()
-            d.onPing = { $0 == 1 || $0 > 2 }
+            // Ping #1 (start) and #2 (pre-restart ownership check) answer; #3 sees the old helper stopped, then #4+ is the new one.
+            d.onPing = { $0 <= 2 || $0 > 3 }
             let m = manager(h, d, holder: { .ours }, defaults: defaults, identity: { "2:11:6" })
             await m.start()
             #expect(h.unregistered == 1)
@@ -396,8 +442,8 @@ extension AppTests {
         }
 
         @Test func anUnresponsiveOwnedHelperIsStillReplacedAfterAnUpdate() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("old", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             let d = StubDaemon()
@@ -414,14 +460,15 @@ extension AppTests {
         }
 
         @Test func failedHelperUpdateKeepsTheOldIdentityAndRetries() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("old", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             h.registerError = TestError("still old")
             h.statusOnFailure = .enabled
             let d = StubDaemon()
-            d.onPing = { n in n == 1 || n > 2 }
+            // Ping #1 (start) and #2 (pre-restart ownership check) answer; #3 sees the old helper stopped before retry on #4+.
+            d.onPing = { n in n <= 2 || n > 3 }
             let m = manager(h, d, holder: { .ours }, defaults: defaults, identity: { "new" })
             await m.start()
             #expect(defaults.string(forKey: DaemonManager.helperIdentityKey) == "old")
@@ -430,8 +477,8 @@ extension AppTests {
         }
 
         @Test func failedUnregisterDoesNotRecordTheNewHelperIdentity() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("old", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             h.onUnregister = { throw TestError("old helper still running") }
@@ -444,8 +491,8 @@ extension AppTests {
         }
 
         @Test func anOldHelperThatNeverStopsIsNotRecordedAsUpdated() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("old", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             let m = manager(h, holder: { .ours }, defaults: defaults, identity: { "new" })
@@ -462,8 +509,8 @@ extension AppTests {
         }
 
         @Test func aFailedUpdateRestartDoesNotStoreTheNewIdentity() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("1:10:5", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             h.registerError = TestError("failed")
@@ -476,8 +523,8 @@ extension AppTests {
         }
 
         @Test func anUpdateNeverRestartsSomeoneElsesDaemon() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("1", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             let m = manager(h, holder: { .other }, defaults: defaults, identity: { "2" })
@@ -487,8 +534,8 @@ extension AppTests {
         }
 
         @Test func aFreshlyRegisteredHelperIsOnlyRecorded() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             let h = FakeHelper(.notRegistered)
             let d = StubDaemon()
             d.onPing = { _ in false }
@@ -645,8 +692,8 @@ extension AppTests {
             let m = DaemonManager(
                 client: d, service: h, cliAgentInstalled: { false }, clock: clock, socketHolder: { .ours },
                 defaults: TestEnv.emptySuite(TestEnv.unitSuite))
-            // Keep restart() suspended during unregister/wait before register.
-            d.onPing = { n in n == 1 }
+            // Ping #1 is the pre-restart ownership check; ping #2 keeps the stop-wait loop suspended on `gate` before register().
+            d.onPing = { n in n <= 2 }
             let r = Task { await m.restart() }
             #expect(await eventually { h.unregistered == 1 && h.registered == 0 })
             let s = Task { await m.start() }
@@ -683,4 +730,12 @@ private final class LockCount: @unchecked Sendable {
             n += 1; return n
         }
     }
+}
+
+private final class PeerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: SocketHolder?
+    init(_ value: SocketHolder?) { self.value = value }
+    func get() -> SocketHolder? { lock.withLock { value } }
+    func set(_ newValue: SocketHolder?) { lock.withLock { value = newValue } }
 }

@@ -142,6 +142,7 @@ case "run":
     var failure: Error?
     bench.canary(final: false)
     await benchKeystroke(bench, work: work)
+    benchWindow(bench)
     do { try await benchClient(bench, work: work) } catch { failure = error }
 
     let daemonWanted =

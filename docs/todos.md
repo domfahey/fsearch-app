@@ -5,11 +5,10 @@ Open work, by priority. "You" items need the maintainer: a decision, credentials
 ## Docs follow-ups
 
 - [ ] Switch the Help menu links (`HelpLinks.base`, `blob/main`) to tag-pinned links after 0.1.0.
-- [ ] Confirm the GitHub Pages location for the appcast (the runbook assumes a `gh-pages` branch with `appcast.xml` at its root).
 
 ## P2: features
 
-- [ ] Server-side paging beyond 1,000 rows in the Everything-style search window once upstream `fsearch` adds `offset`/`sort`/`total_hits` (the multi-window v2 UI and `SearchWindowQuery.PageRequest` contract are already in place; see [ADR 0020](adr/0020-everything-style-search-window.md) and [roadmap](roadmap.md)).
+- [ ] Server-side paging beyond 1,000 rows in the Everything-style search window once the daemon adds `offset`/`sort`/`total_hits` (the multi-window v2 UI and `SearchWindowQuery.PageRequest` contract are already in place; see [ADR 0020](adr/0020-everything-style-search-window.md), [ADR 0021](adr/0021-daemon-fork-vs-upstream-strategy.md), and [roadmap](roadmap.md)).
 
 ## Upstream (fsearch)
 
@@ -30,8 +29,8 @@ Open work, by priority. "You" items need the maintainer: a decision, credentials
 - [ ] Back up the `Developer ID Application: Dominic Fahey (MR3WJZ83MR)` certificate as a `.p12` (Keychain Access → Export). CI's signing secret needs it too.
 - [ ] `xcrun notarytool store-credentials fsearch-notary --apple-id … --team-id MR3WJZ83MR`. For CI, also create an App Store Connect API key.
 - [ ] Sparkle: run `generate_keys`, back up the private key with `generate_keys -x`, and put the public key into `SUPublicEDKey`.
-- [ ] Task 0: the Full Disk Access attribution experiment (which binary macOS lists).
-- [ ] Set up the GitHub Pages site behind `SUFeedURL`, and add the CI secrets listed in docs/release-checklist.md.
+- [ ] Task 0: the Full Disk Access attribution experiment (which binary macOS lists) and live macOS 15+ verification of `[IntentFile]` behavior for `SearchFilesIntent` / `RunSavedSearchIntent` in File Names mode ([ADR 0015](adr/0015-app-intents-search-files-action.md)).
+- [ ] Add the CI secrets listed in [docs/release-checklist.md](release-checklist.md) (GitHub Pages is already created and enabled on `gh-pages` at `https://domfahey.github.io/fsearch-app/`; only publishing the first signed `appcast.xml` remains at release time).
 - [ ] Test an update: install a build with a lowered `CFBundleVersion`, run `defaults delete com.domfahey.fsearch SULastCheckTime`, and confirm the update is offered.
 - [ ] Tag `v0.1.0` on `main` (CI's `release` job builds the DMG, `.sha256`, DMG `.intoto.jsonl` provenance attestation, and daemon CycloneDX SBOM with its `.intoto.jsonl` attestation into a draft GitHub release; local fallback: `scripts/release.sh 0.1.0`), run `scripts/appcast.sh`, publish the release and `gh-pages` appcast, then add a Homebrew cask (with `zap`).
 
@@ -43,7 +42,8 @@ Open work, by priority. "You" items need the maintainer: a decision, credentials
   - `defaults delete com.domfahey.fsearch` clears settings;
   - the panel frame on the built-in display, held ↵ replay, scrolling to the selection;
   - editor URL schemes for VS Code and Cursor (and Zed, Sublime Text and BBEdit if installed);
-  - switching between Classic Panel and Search Window in **Settings → Search interface**.
+  - switching between Classic Panel and Search Window in **Settings → Search interface**;
+  - Search Window actions: `⌘C` Copy Path (table-focused vs search field), `⌘Y` Quick Look selection follow, Saved Search **Rename…**, **Copy Search Link** (`fsearch://search?...&ui=window`), and the **Run Saved Search** Shortcut.
 
 **Design and outreach**
 - [ ] README screenshots or a demo GIF.

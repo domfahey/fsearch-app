@@ -4,7 +4,7 @@ This page answers common questions about FSearch for Mac.
 
 ## What is FSearch for Mac?
 
-A menu-bar launcher for the [fsearch](https://github.com/noahdunnagan/fsearch) file-search daemon by Noah Dunnagan. fsearch builds and serves the index. This app is the panel, the setup and the actions.
+A menu-bar launcher and Everything-style Search Window for the [fsearch](https://github.com/noahdunnagan/fsearch) file-search daemon by Noah Dunnagan. fsearch builds and serves the index. This app provides the launcher panel, multi-window search browser, setup, and file actions.
 
 ## Which macOS versions work?
 
@@ -56,7 +56,7 @@ Matching ignores case for the letters A to Z only, so `É` and `é` may not matc
 
 ## Why do I only see 50 results?
 
-Name searches return up to 50 results. To get more, add `limit:`, such as `limit:200`. The panel shows at most 1000. You can also add words or filters such as `ext:` or `in:` to narrow the list. See [Known limitations](limitations.md#the-50-result-cap).
+In the Launcher Panel, name searches default to 50 results (add `limit:`, such as `limit:200`, up to 1,000). In the Everything-style Search Window, queries default to up to 1,000 results. You can also add words or filters such as `ext:` or `in:` to narrow the list. See [Known limitations](limitations.md#the-50-result-cap).
 
 ## Does it search external drives?
 
@@ -104,7 +104,7 @@ It asks when you open it from the disk image or from a temporary (translocated) 
 
 ## What happens when I open FSearch again?
 
-If FSearch is already running, the new launch does not start a second copy. The running copy shows the search panel, and the new one quits.
+If FSearch is already running, the new launch does not start a second copy. The running copy surfaces your configured primary **Search interface** (Launcher Panel or Search Window), and the new one quits.
 
 ## Glossary
 

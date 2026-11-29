@@ -43,7 +43,7 @@ public final class SearchWindowModel {
     @ObservationIgnored private var rawRows: [SearchWindowRow] = []
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var requestedKey: RequestKey?
-    @ObservationIgnored private var inflight: Task<([SearchWindowRow], UInt64, Bool), Error>?
+    @ObservationIgnored private var inflight: Task<(raw: [SearchWindowRow], sorted: [SearchWindowRow], took: UInt64, capped: Bool), Error>?
 
     private struct RequestKey: Equatable {
         let query: String
@@ -128,7 +128,8 @@ public final class SearchWindowModel {
     public func refresh() async {
         let halfTyped = !options.regex && QuerySplit.endsInHalfTypedFilter(query, mode: mode)
         let currentKey = RequestKey(query: query, mode: mode, options: options, chips: chips)
-        if halfTyped, phase != .loading, let prev = requestedKey, prev.mode == mode, prev.options == options, prev.chips == chips,
+        if halfTyped, phase != .loading || inflight?.isCancelled == false, let prev = requestedKey, prev.mode == mode,
+            prev.options == options, prev.chips == chips,
             QuerySplit.halfTypedExtends(query, answered: prev.query, mode: mode)
         {
             return
@@ -155,12 +156,17 @@ public final class SearchWindowModel {
         let started = ContinuousClock.now
         let logQuery = query
         let logMode = mode
-        let task = Task { try await self.execute(compiled) }
+        let sortSnapshot = sort
+        let names = self.names
+        let content = self.content
+        let task = Task.detached {
+            try await Self.executeOffMain(compiled: compiled, sort: sortSnapshot, names: names, content: content)
+        }
         inflight = task
         defer { if gen == generation { inflight = nil } }
 
         do {
-            let (fetched, took, capped) = try await withTaskCancellationHandler {
+            let fetched = try await withTaskCancellationHandler {
                 try await task.value
             } onCancel: {
                 task.cancel()
@@ -168,14 +174,15 @@ public final class SearchWindowModel {
             guard gen == generation else { return }
             let elapsed = started.duration(to: .now)
             let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
-            rawRows = fetched
-            rows = SearchWindowRow.sort(fetched, by: sort)
+            rawRows = fetched.raw
+            rows = (self.sort == sortSnapshot) ? fetched.sorted : SearchWindowRow.sort(fetched.raw, by: self.sort)
             phase = .results
-            lastTookUs = took
+            lastTookUs = fetched.took
             lastRoundTripMs = ms
-            hitCap = capped
+            hitCap = fetched.capped
             onSearched?(
-                SearchModel.LogEntry(query: logQuery, mode: logMode, resultCount: rows.count, tookUs: took, roundTripMs: ms, error: nil))
+                SearchModel.LogEntry(
+                    query: logQuery, mode: logMode, resultCount: rows.count, tookUs: fetched.took, roundTripMs: ms, error: nil))
             onSettled?(phase)
         } catch is CancellationError {
             return
@@ -219,10 +226,15 @@ public final class SearchWindowModel {
         hitCap = false
     }
 
-    private func execute(_ compiled: SearchWindowQuery.CompiledQuery) async throws -> ([SearchWindowRow], UInt64, Bool) {
+    nonisolated private static func executeOffMain(
+        compiled: SearchWindowQuery.CompiledQuery,
+        sort: SearchWindowSort,
+        names: SearchBackend,
+        content: SearchBackend
+    ) async throws -> (raw: [SearchWindowRow], sorted: [SearchWindowRow], took: UInt64, capped: Bool) {
         switch compiled {
         case .empty:
-            return ([], 0, false)
+            return ([], [], 0, false)
         case let .names(q, limit, clientFilter):
             let forms = SearchModel.normalForms(q)
             let hits: [Hit]
@@ -250,14 +262,14 @@ public final class SearchWindowModel {
                 filtered = hits
             }
             let cappedRows = Array(filtered.prefix(SearchWindowQuery.defaultLimit)).map { SearchWindowRow(item: .file($0)) }
-            return (cappedRows, took, capped)
+            let sorted = SearchWindowRow.sort(cappedRows, by: sort)
+            return (cappedRows, sorted, took, capped)
         case let .grep(filters, pattern, grepMode, limit):
             let reply = try await content.grep(q: filters, pattern: pattern, mode: grepMode)
-            let allLines = reply.files.flatMap { file in
-                file.matches.map { SearchWindowRow(item: .line(path: file.path, match: $0)) }
-            }
-            let capped = !reply.complete || reply.files.count >= limit || allLines.count >= SearchWindowQuery.defaultLimit
-            return (Array(allLines.prefix(SearchWindowQuery.defaultLimit)), reply.tookUs, capped)
+            let (lineRows, hitRowCap) = SearchWindowRow.lines(from: reply, limit: SearchWindowQuery.defaultLimit)
+            let capped = !reply.complete || reply.files.count >= limit || hitRowCap
+            let sorted = SearchWindowRow.sort(lineRows, by: sort)
+            return (lineRows, sorted, reply.tookUs, capped)
         }
     }
 }

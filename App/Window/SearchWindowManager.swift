@@ -23,6 +23,11 @@ final class SearchWindowManager {
         }
     }
 
+    /// Entry-point seam that opens a new Search Window pre-configured with a ``SavedSearch``.
+    static var openSavedSearch: @MainActor (AppState, SavedSearch) -> Void = { app, saved in
+        _ = SearchWindowManager.shared.openWindow(app: app, savedSearch: saved)
+    }
+
     /// Open windows keyed by identifier; cleaned up automatically on close.
     private(set) var windows: [UUID: NSWindow] = [:]
     private var windowOrder: [UUID] = []
@@ -57,20 +62,33 @@ final class SearchWindowManager {
     ///   - app: Shared app state (used to create independent window backends, saved-search store, and Recents).
     ///   - initialQuery: Optional starting query carried over from the panel.
     ///   - initialMode: Optional starting search mode.
+    ///   - initialOptions: Optional starting match toggles (e.g. from a `fsearch://` URL).
+    ///   - savedSearch: Optional saved search configuration to apply on open.
     ///   - inert: When true (unit-test host), keeps the window off-screen and non-key.
     /// - Returns: Identifier of the newly opened window.
     @discardableResult
     func openWindow(
         app: AppState, initialQuery: String = "", initialMode: SearchMode = .names,
+        initialOptions: SearchMatchOptions = SearchMatchOptions(),
+        savedSearch: SavedSearch? = nil,
         inert: Bool = Presentation.inert
     ) -> UUID {
         let id = UUID()
         let model = app.makeSearchWindowModel()
-        model.query = initialQuery
-        model.mode = initialMode
+        if let savedSearch {
+            model.apply(savedSearch)
+        } else {
+            model.query = initialQuery
+            model.mode = initialMode
+            model.options = initialOptions
+        }
 
         let window = Self.makeWindow(inert: inert)
-        window.title = Self.windowTitle(for: initialQuery)
+        if let savedSearch {
+            window.title = Self.windowTitle(for: savedSearch.query.isEmpty ? savedSearch.name : savedSearch.query)
+        } else {
+            window.title = Self.windowTitle(for: initialQuery)
+        }
 
         let bridge = SearchWindowKeyBridge()
         window.keyBridge = bridge
@@ -97,7 +115,7 @@ final class SearchWindowManager {
             forName: NSWindow.willCloseNotification, object: window, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.removeWindow(id: id, deferContentClear: true)
+                self?.removeWindow(id: id)
             }
         }
         let keyToken = NotificationCenter.default.addObserver(
@@ -173,7 +191,7 @@ final class SearchWindowManager {
     func closeWindow(id: UUID) {
         let win = windows[id]
         win?.close()
-        removeWindow(id: id, deferContentClear: false)
+        removeWindow(id: id)
         win?.contentView = nil
     }
 
@@ -190,7 +208,7 @@ final class SearchWindowManager {
         windowOrder.append(id)
     }
 
-    private func removeWindow(id: UUID, deferContentClear: Bool) {
+    private func removeWindow(id: UUID) {
         let win = windows.removeValue(forKey: id)
         windowOrder.removeAll { $0 == id }
         if let tokens = observers.removeValue(forKey: id) {
@@ -201,18 +219,17 @@ final class SearchWindowManager {
         if let win {
             if QuickLookSource.shared.isOwned(by: win) {
                 QuickLookSource.shared.close()
+                if QLPreviewPanel.sharedPreviewPanelExists(), let qlPanel = QLPreviewPanel.shared() {
+                    QuickLookSource.shared.detach(qlPanel, owner: win)
+                }
             }
             if let browser = win as? SearchBrowserWindow {
                 browser.keyBridge?.clear()
                 browser.keyBridge = nil
             }
-            // Release NSHostingView, SearchWindowView, SearchWindowModel, and its dedicated daemon sockets.
-            // Defer when triggered by willCloseNotification so AppKit finishes NSWindow.close() first.
-            if deferContentClear {
-                DispatchQueue.main.async { win.contentView = nil }
-            } else {
-                win.contentView = nil
-            }
+            // Release NSHostingView, SearchWindowView, SearchWindowModel, and its dedicated daemon sockets
+            // after AppKit finishes NSWindow.close().
+            DispatchQueue.main.async { win.contentView = nil }
         }
     }
 }

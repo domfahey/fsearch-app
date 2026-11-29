@@ -12,18 +12,18 @@ The daemon can only index what macOS lets it read. See [Full Disk Access](#full-
 
 - **The index and the daemon's files** are in `~/Library/Application Support/FSearch`. This folder is the daemon's data folder. It holds the index, the socket the app talks to, and (when using a separately installed fsearch CLI daemon) `daemon.log`. The app's bundled background helper does not write `daemon.log`.
 - **The app's settings** are stored in macOS preferences (UserDefaults) for the app. They include your shortcut, your editor choice, debug mode, and onboarding progress.
-- **Recent files** are the paths of the last files you opened from the panel. FSearch stores paths only, not file contents. It keeps up to 16 and shows up to 8.
+- **Recent files** are the paths of the last files you opened from the launcher panel or Search Window. FSearch stores paths only, not file contents. It keeps up to 16 and shows up to 8 in the empty panel.
 - **The debug search log** is in `~/Library/Logs/FSearch/searches.jsonl`. See below.
 
 ## Debug search log
 
 Debug mode is off by default. It is turned on in Settings, or with Turn On Debug Mode in the menu bar (⌥⌘D, which works while the menu-bar menu is open).
 
-While debug mode is on, FSearch writes one line for each search it runs in the panel (including searches opened via `fsearch://search`). Each line has the time, the query, the search mode, the number of results, the timings, and any error message. Your search text is in the log.
+While debug mode is on, FSearch writes one line for each search it runs in the launcher panel or Search Window (including searches opened via `fsearch://search`). Each line has the time, the query, the search mode, the number of results, the timings, and any error message. Your search text is in the log.
 
 - The log shows the newest 10,000 searches (and compacts the file back down to 10,000 lines whenever it reaches 20,000). Older ones are dropped.
 - Entries expire after 7 days. Older entries are dropped from the list and removed from the file, checked when a search is logged (at most once an hour).
-- It only records searches made in the panel. It does not record searches from the fsearch CLI, background Shortcuts (**Search Files**) runs, or other apps.
+- It only records searches made in the launcher panel and Search Window. It does not record searches from the fsearch CLI, background Shortcuts (**Search Files** or **Run Saved Search**) runs, or other apps.
 - Turning debug mode off deletes the log.
 - **Export…**, in the Search Log window, writes the logged queries to a `.jsonl` file that you choose. Nothing is sent anywhere by exporting.
 - Clear Log, in the Search Log window, empties it at any time.
@@ -31,7 +31,7 @@ While debug mode is on, FSearch writes one line for each search it runs in the p
 
 ## Shortcuts and searching inside files
 
-The **Search Files** action in Apple Shortcuts runs in the background with the Full Disk Access you gave FSearch. Searching inside files or for definitions from Shortcuts is therefore off by default. It works only after you turn on **Allow Shortcuts to search inside files** in Settings. File-name searches without inline content filters (`grep:`, `content:`, `regex:`, `sym:`, `symbol:`) always work. With it on, any shortcut on your Mac, including an imported one, could find files by what they contain, even in folders it cannot open itself. See [Shortcuts](reference/shortcuts.md#searching-inside-files).
+The **Search Files** and **Run Saved Search** actions in Apple Shortcuts run in the background with the Full Disk Access you gave FSearch. Searching inside files or for definitions from Shortcuts is therefore off by default. It works only after you turn on **Allow Shortcuts to search inside files** in Settings. File-name searches without inline content filters (`grep:`, `content:`, `regex:`, `sym:`, `symbol:`) always work. With it on, any shortcut on your Mac, including an imported one, could find files by what they contain, even in folders it cannot open itself. See [Shortcuts](reference/shortcuts.md#searching-inside-files).
 
 ## Unified logging and Privacy Manifest
 

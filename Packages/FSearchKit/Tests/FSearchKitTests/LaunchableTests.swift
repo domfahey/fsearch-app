@@ -41,14 +41,6 @@ import Testing
         #expect(Launchable.revealsOnReturn(path: "/x/.hidden", isDirectory: false, isExecutable: true))
     }
 
-    /// The extension alone decides, except for extensionless files, which need a stat.
-    @Test func onlyExtensionlessPathsNeedTheFileSystem() {
-        #expect(Launchable.needsFileCheck("/x/tool"))
-        #expect(Launchable.needsFileCheck("/x/.profile"))
-        #expect(!Launchable.needsFileCheck("/x/a.txt"))
-        #expect(!Launchable.needsFileCheck("/x/A.app"))
-    }
-
     @Test func additionalMountAndLocationExtensionsReveal() {
         for ext in [
             "sparseimage", "sparsebundle", "iso", "img", "cdr", "xip", "url", "vncloc", "ftploc", "afploc", "mailloc",

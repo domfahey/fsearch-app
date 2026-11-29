@@ -74,6 +74,23 @@ enum Updater {
         model.clearPersisted()
         check()
     }
+
+    /// Mirrors `SPUUpdater.canCheckForUpdates` (starting with its current value and updating on the main queue).
+    static func observeCanCheck(updater: SPUUpdater, onChange: @escaping @MainActor (Bool) -> Void) -> AnyCancellable {
+        let resolve: @MainActor (Bool) -> Bool = { value in
+            #if DEBUG
+                forceCanCheckForTesting || value
+            #else
+                value
+            #endif
+        }
+        onChange(resolve(updater.canCheckForUpdates))
+        return updater.publisher(for: \.canCheckForUpdates)
+            .receive(on: DispatchQueue.main)
+            .sink { value in
+                MainActor.assumeIsolated { onChange(resolve(value)) }
+            }
+    }
 }
 
 /// Whether a scheduled update is waiting behind the menu-bar indicator.
@@ -174,23 +191,12 @@ final class AutoCheckState: ObservableObject {
         self.updater = updater
         self.writeAutomatic = writeAutomatic
         automatic = updater.automaticallyChecksForUpdates
-        #if DEBUG
-            canCheck = Updater.forceCanCheckForTesting || updater.canCheckForUpdates
-        #else
-            canCheck = updater.canCheckForUpdates
-        #endif
         updater.publisher(for: \.automaticallyChecksForUpdates)
             .receive(on: DispatchQueue.main).sink { [weak self] in
                 if self?.automatic != $0 { self?.automatic = $0 }
             }.store(in: &cancellables)
-        updater.publisher(for: \.canCheckForUpdates)
-            .receive(on: DispatchQueue.main).sink { [weak self] value in
-                #if DEBUG
-                    self?.canCheck = Updater.forceCanCheckForTesting || value
-                #else
-                    self?.canCheck = value
-                #endif
-            }.store(in: &cancellables)
+        Updater.observeCanCheck(updater: updater) { [weak self] in self?.canCheck = $0 }
+            .store(in: &cancellables)
     }
 }
 
@@ -228,20 +234,8 @@ private final class UpdateCheckState: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
 
     init(updater: SPUUpdater) {
-        #if DEBUG
-            canCheck = Updater.forceCanCheckForTesting || updater.canCheckForUpdates
-        #else
-            canCheck = updater.canCheckForUpdates
-        #endif
-        updater.publisher(for: \.canCheckForUpdates)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] value in
-                #if DEBUG
-                    self?.canCheck = Updater.forceCanCheckForTesting || value
-                #else
-                    self?.canCheck = value
-                #endif
-            }.store(in: &cancellables)
+        Updater.observeCanCheck(updater: updater) { [weak self] in self?.canCheck = $0 }
+            .store(in: &cancellables)
     }
 }
 

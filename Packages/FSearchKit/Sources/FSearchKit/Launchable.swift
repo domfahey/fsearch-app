@@ -19,11 +19,6 @@ public enum Launchable {
         (path as NSString).pathExtension.lowercased()
     }
 
-    /// Whether `revealsOnReturn` needs to know about the file itself: only an
-    /// extensionless path might be an executable. Anything else is decided by
-    /// its name, without touching the disk.
-    public static func needsFileCheck(_ path: String) -> Bool { pathExtension(path).isEmpty }
-
     /// True if ↵ should reveal `path` in Finder instead of opening it. An
     /// extensionless executable file would run in Terminal; a folder never does.
     /// Finder aliases and symlinks to launchable targets also reveal.

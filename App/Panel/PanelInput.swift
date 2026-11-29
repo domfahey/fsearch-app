@@ -156,7 +156,7 @@ enum PanelInput {
     ) -> FooterHints {
         switch rows.row(at: selection) {
         case nil: return .none
-        case .command: return .command
+        case .command, .savedSearch: return .command
         case .searchInside, .findDefinitions: return .fallback
         case let .result(f):
             guard shown.indices.contains(f) else { return .none }
@@ -195,11 +195,13 @@ enum PanelInput {
         case switchMode(SearchMode)
         /// Return on an app-command row.
         case runCommand(AppCommand)
+        /// Return on a saved-search row.
+        case runSavedSearch(SavedSearch)
         /// Nothing: the row takes no such action.
         case ignore
     }
 
-    /// Effects arrive with row indexes. Command rows run on Return and take no
+    /// Effects arrive with row indexes. Command and saved-search rows run on Return and take no
     /// file action; "use with..." rows switch mode on Return and take none either;
     /// file rows pass through with their file index.
     static func route(_ effect: PanelEffect, rows: PanelRows) -> Route {
@@ -208,6 +210,7 @@ enum PanelInput {
             switch rows.row(at: i) {
             case let .result(f): return .perform(.open(f))
             case let .command(c): return .runCommand(c)
+            case let .savedSearch(s): return .runSavedSearch(s)
             case let .some(r): return r.mode.map(Route.switchMode) ?? .ignore
             case nil: return .ignore
             }
@@ -219,7 +222,7 @@ enum PanelInput {
         }
     }
 
-    /// Re-targets a file-only effect to its file index, or ignores it on a command or fallback row.
+    /// Re-targets a file-only effect to its file index, or ignores it on a command, saved-search, or fallback row.
     private static func fileEffect(_ rows: PanelRows, _ i: Int, _ make: (Int) -> PanelEffect) -> Route {
         if case let .result(f)? = rows.row(at: i) { return .perform(make(f)) }
         return .ignore
@@ -238,6 +241,7 @@ enum PanelInput {
         switch rows.row(at: i) {
         case let .result(f): shown.indices.contains(f) ? shown[f].id : nil
         case let .command(c): "command-\(c.id)"
+        case let .savedSearch(s): "saved-\(s.id.uuidString)"
         case .searchInside: "fallback-content"
         case .findDefinitions: "fallback-symbols"
         case nil: nil

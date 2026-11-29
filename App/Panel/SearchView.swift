@@ -13,8 +13,12 @@ extension KeyboardShortcuts.Name {
 final class PanelViewState {
     var state: PanelState
     var focusTrigger = 0
+    var savedSearches: [SavedSearch] = []
 
-    init(state: PanelState = PanelState()) { self.state = state }
+    init(state: PanelState = PanelState(), savedSearches: [SavedSearch] = []) {
+        self.state = state
+        self.savedSearches = savedSearches
+    }
 
     func resume(_ resumed: PanelState) {
         state = resumed
@@ -94,9 +98,9 @@ final class PanelFocusCoordinator {
     }
 }
 
-/// The panel's contents: the search field, the rows (files, commands, fallbacks) and the key hints.
+/// The panel's contents: the search field, the rows (files, commands, saved searches, fallbacks) and the key hints.
 ///
-/// Rows follow ``PanelRows``: files first, then app commands, then the two fallbacks.
+/// Rows follow ``PanelRows``: files first, then app commands, then saved searches, then the two fallbacks.
 struct SearchView: View {
     @EnvironmentObject var app: AppState
     @Environment(\.accessibilityStyleOverride) private var styleOverride
@@ -120,16 +124,20 @@ struct SearchView: View {
     let isVisible: () -> Bool
     /// What ↵ does on the selected row, remembered per row.
     @State private var revealCache = RevealCache()
+    private let injectedApp: AppState?
     let onEffect: (PanelEffect, [ResultItem]) -> Void
     let onSelect: (Int) -> Void
     let onCommand: (AppCommand) -> Void
+    var onSavedSearch: (SavedSearch) -> Void = { _ in }
 
     init(
         model: SearchModel, viewState: PanelViewState, held: HeldKeyBox, keys: PanelKeyFeed, geometry: PanelGeometry,
         menu: AppMenuState, isVisible: @escaping () -> Bool,
         focusCoordinator: PanelFocusCoordinator = PanelFocusCoordinator(),
         onEffect: @escaping (PanelEffect, [ResultItem]) -> Void, onSelect: @escaping (Int) -> Void,
-        onCommand: @escaping (AppCommand) -> Void
+        onCommand: @escaping (AppCommand) -> Void,
+        onSavedSearch: @escaping (SavedSearch) -> Void = { _ in },
+        app: AppState? = nil
     ) {
         self.model = model
         self.viewState = viewState
@@ -139,9 +147,11 @@ struct SearchView: View {
         self.geometry = geometry
         self.menu = menu
         self.isVisible = isVisible
+        self.injectedApp = app
         self.onEffect = onEffect
         self.onSelect = onSelect
         self.onCommand = onCommand
+        self.onSavedSearch = onSavedSearch
     }
 
     init(
@@ -149,12 +159,21 @@ struct SearchView: View {
         menu: AppMenuState, isVisible: @escaping () -> Bool,
         focusCoordinator: PanelFocusCoordinator = PanelFocusCoordinator(),
         onEffect: @escaping (PanelEffect, [ResultItem]) -> Void, onSelect: @escaping (Int) -> Void,
-        onCommand: @escaping (AppCommand) -> Void
+        onCommand: @escaping (AppCommand) -> Void,
+        onSavedSearch: @escaping (SavedSearch) -> Void = { _ in },
+        app: AppState? = nil
     ) {
         self.init(
             model: model, viewState: PanelViewState(state: state), held: held, keys: keys, geometry: geometry, menu: menu,
-            isVisible: isVisible, focusCoordinator: focusCoordinator, onEffect: onEffect, onSelect: onSelect, onCommand: onCommand)
+            isVisible: isVisible, focusCoordinator: focusCoordinator, onEffect: onEffect, onSelect: onSelect, onCommand: onCommand,
+            onSavedSearch: onSavedSearch, app: app)
     }
+
+    private func panelRows(files: Int) -> PanelRows {
+        PanelRows(files: files, query: model.query, mode: model.mode, savedSearches: viewState.savedSearches)
+    }
+
+    private var resolvedApp: AppState { injectedApp ?? app }
 
     private var selection: Int { viewState.state.selection }
 
@@ -166,9 +185,11 @@ struct SearchView: View {
     /// The file rows: recents for an empty query, the search results otherwise.
     private var shown: [ResultItem] {
         // Reading the generation makes a trash or open re-read the recents.
-        _ = app.recentsGeneration
+        _ = resolvedApp.recentsGeneration
         return model.query.isEmpty && model.mode == .names
-            ? app.recents.entries.map { .file(Hit(path: $0.path, kind: $0.isDirectory ? "dir" : "file", size: 0, mtime: 0, score: 0)) }
+            ? resolvedApp.recents.entries.map {
+                .file(Hit(path: $0.path, kind: $0.isDirectory ? "dir" : "file", size: 0, mtime: 0, score: 0))
+            }
             : model.items
     }
 
@@ -180,7 +201,7 @@ struct SearchView: View {
 
     var body: some View {
         let shown = self.shown
-        let rows = PanelRows(files: shown.count, query: model.query, mode: model.mode)
+        let rows = panelRows(files: shown.count)
         let highlightQuery = self.highlightQuery
         let showsLines: Bool = if case .line = shown.first { true } else { false }
         let selectedItem = shown.indices.contains(selection) ? shown[selection] : nil
@@ -189,7 +210,8 @@ struct SearchView: View {
         let footer = PanelInput.footerHints(
             selection: selection, shown: shown, rows: rows, revealsOnReturn: selectedRevealsOnReturn, opensAtLine: selectedOpensAtLine)
         let commandsStart = shown.count
-        let fallbacksStart = shown.count + rows.commands.count
+        let savedStart = commandsStart + rows.commands.count
+        let fallbacksStart = savedStart + rows.savedSearches.count
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -258,6 +280,16 @@ struct SearchView: View {
                                     .id("command-\(c.id)")
                             }
                         }
+                        if !rows.savedSearches.isEmpty {
+                            section("Saved Searches")
+                            ForEach(Array(rows.savedSearches.enumerated()), id: \.element.id) { i, saved in
+                                fallback(verbatim: DisplaySafe.name(saved.name), "bookmark", selected: selection == savedStart + i) {
+                                    onSavedSearch(saved)
+                                }
+                                .accessibilityIdentifier("saved-\(saved.id.uuidString)")
+                                .id("saved-\(saved.id.uuidString)")
+                            }
+                        }
                         if rows.hasFallbacks {
                             // UI tests press ↵ on a fallback only once the search is done and the row is selected.
                             section("Use “\(model.query)” with…")
@@ -281,14 +313,14 @@ struct SearchView: View {
                 // The keyboard selection stays in view (anchor nil: the least scrolling).
                 .onChange(of: viewState.state.selection) {
                     let current = self.shown
-                    let currentRows = PanelRows(files: current.count, query: model.query, mode: model.mode)
+                    let currentRows = panelRows(files: current.count)
                     if let id = PanelInput.rowID(at: viewState.state.selection, shown: current, rows: currentRows) { proxy.scrollTo(id) }
                 }
                 // Scroll back to the selected top row when a new query/mode answer lands even if selection stayed 0.
                 .onChange(of: PanelInput.answer(model)) { old, new in
                     guard old.query != new.query || old.mode != new.mode else { return }
                     let current = self.shown
-                    let currentRows = PanelRows(files: current.count, query: model.query, mode: model.mode)
+                    let currentRows = panelRows(files: current.count)
                     if let id = PanelInput.rowID(at: viewState.state.selection, shown: current, rows: currentRows) { proxy.scrollTo(id) }
                 }
             }
@@ -344,6 +376,13 @@ struct SearchView: View {
         // ↑/↓ pressed in Quick Look, which holds the keyboard while it is up.
         .onChange(of: keys.last) { if isVisible() && !menu.isOpen, let k = keys.last?.key { act(k) } }
         .onChange(of: model.mode) { held.key.cancel() }
+        .onReceive(
+            NotificationCenter.default
+                .publisher(for: SavedSearchStore.didChangeNotification, object: resolvedApp.savedSearches)
+                .receive(on: DispatchQueue.main)
+        ) { _ in
+            viewState.savedSearches = resolvedApp.savedSearches.load()
+        }
         .overlay(alignment: .bottomLeading) {
             AppMenuOverlay(menu: menu, focusCoordinator: focusCoordinator) { AppMenuActions.run($0, app: app) }
         }
@@ -451,9 +490,13 @@ struct SearchView: View {
 
     /// Routes a key press through ``PanelInput`` and ``PanelState/reduce(_:)``, then performs the effect.
     private func handle(_ press: KeyPress) -> KeyPress.Result {
-        let p = PanelInput.Press(press, event: NSApp.currentEvent)
+        handle(PanelInput.Press(press, event: NSApp.currentEvent))
+    }
+
+    /// Routes an input press through the FSearch menu, ``PanelInput``, external-open guard, and ``PanelState/reduce(_:)``.
+    func handle(_ p: PanelInput.Press) -> KeyPress.Result {
         // ⌘/, and every key while the FSearch menu is open, go to the menu.
-        if let r = menu.handle(p, run: { AppMenuActions.run($0, app: app) }) { return r }
+        if let r = menu.handle(p, run: { AppMenuActions.run($0, app: resolvedApp) }) { return r }
         guard let key = PanelInput.key(for: p, queryIsEmpty: model.query.isEmpty) else {
             return PanelInput.swallows(p) ? .handled : .ignored
         }
@@ -466,7 +509,7 @@ struct SearchView: View {
 
     private func act(_ key: PanelKey) {
         let shown = self.shown
-        let rows = PanelRows(files: shown.count, query: model.query, mode: model.mode)
+        let rows = panelRows(files: shown.count)
         viewState.state.query = model.query; viewState.state.mode = model.mode
         viewState.state.count = rows.count; viewState.state.files = shown.count
         let effect = viewState.state.reduce(key)
@@ -479,6 +522,7 @@ struct SearchView: View {
         case let .perform(e): onEffect(e, shown)
         case let .switchMode(m): switchMode(m)
         case let .runCommand(c): onCommand(c)
+        case let .runSavedSearch(saved): onSavedSearch(saved)
         case .ignore: break
         }
     }

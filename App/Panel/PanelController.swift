@@ -145,19 +145,30 @@ final class PanelController: PanelHost {
         return true
     }
 
+    /// Whether `present` needs to schedule `app.search.refresh()` itself.
+    /// When reusing an already-mounted `SearchView` for a changed query, `.onChange(of: model.query)`
+    /// already schedules a refresh; refreshing here too would start an overlapping duplicate search.
+    static func shouldRefreshOnPresent(reusingView: Bool, previousQuery: String, nextQuery: String) -> Bool {
+        !(reusingView && previousQuery != nextQuery)
+    }
+
     private func present(app: AppState, state: PanelState, external: Bool) {
         let wasVisible = isVisible
         self.app = app
         observeAppResignActive()
         app.recents.invalidate()
+        let p = panel ?? Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let reusingView = p.contentView != nil && hostedApp === app
+        let shouldRefresh = Self.shouldRefreshOnPresent(
+            reusingView: reusingView, previousQuery: app.search.query, nextQuery: state.query)
         app.search.query = state.query
         app.search.mode = state.mode
         selection = state.selection
+        viewState.savedSearches = app.savedSearches.load()
         viewState.resume(state)
         held.key.cancel()
         if external { held.external.arm(at: uptime()) } else { held.external.disarm() }
         menu.close()
-        let p = panel ?? Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.staysUpWithoutKey = app.options.showPanel
         p.isFloatingPanel = true
         p.level = .floating
@@ -165,7 +176,7 @@ final class PanelController: PanelHost {
         p.backgroundColor = .clear
         p.hasShadow = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        if p.contentView == nil || hostedApp !== app {
+        if !reusingView {
             geometry.rows = [:]
             let view = SearchView(
                 model: app.search, viewState: viewState, held: held, keys: keys, geometry: geometry, menu: menu,
@@ -173,7 +184,8 @@ final class PanelController: PanelHost {
                 onEffect: { [weak self] effect, items in
                     self?.perform(effect, items)
                 }, onSelect: { [weak self] in self?.selection = $0 },
-                onCommand: { [weak self] in self?.run($0) }
+                onCommand: { [weak self] in self?.run($0) },
+                onSavedSearch: { [weak self] in self?.run($0) }
             ).environmentObject(app)
             p.contentView = NSHostingView(rootView: view)
             hostedApp = app
@@ -190,7 +202,9 @@ final class PanelController: PanelHost {
         AppActivation.activate()
         Presentation.present(p)
         viewState.requestFocus()
-        Task { await app.search.refresh() }
+        if shouldRefresh {
+            Task { await app.search.refresh() }
+        }
     }
 
     /// Remembers the frontmost non-FSearch app, or clears it when opening fresh while FSearch is already frontmost.
@@ -305,6 +319,12 @@ final class PanelController: PanelHost {
         case .searchWindow:
             if let app { SearchWindowManager.open(app, "") }
         }
+        hide(returnFocus: false)
+    }
+
+    /// Opens a saved search from its panel row in a new Search Window and puts the launcher away.
+    func run(_ saved: SavedSearch) {
+        if let app { SearchWindowManager.openSavedSearch(app, saved) }
         hide(returnFocus: false)
     }
 

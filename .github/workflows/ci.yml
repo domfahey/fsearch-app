@@ -37,8 +37,25 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo xcode-select -s /Applications/Xcode_${{ matrix.xcode }}.app
-      - run: scripts/setup-rust.sh
-      - run: scripts/build-daemon.sh --host-only
+      - name: Cache pinned daemon binary
+        id: daemon-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            Vendor/fsearch
+            Vendor/fsearch.rev
+          key: ${{ runner.os }}-daemon-host-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('scripts/build-daemon.sh') }}
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/setup-rust.sh
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/build-daemon.sh --host-only
+      - name: Verify cached daemon binary
+        if: steps.daemon-cache.outputs.cache-hit == 'true'
+        run: |
+          test -x Vendor/fsearch || { echo "::error::cached Vendor/fsearch is missing or not executable"; exit 1; }
+          rev=$(grep -m1 '^REV=' scripts/build-daemon.sh | grep -o '[0-9a-f]\{40\}' || true)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not read REV from scripts/build-daemon.sh"; exit 1; }
+          [ "$(cat Vendor/fsearch.rev)" = "$rev" ] || { echo "::error::cached Vendor/fsearch.rev does not match pinned $rev"; exit 1; }
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
         working-directory: Packages/FSearchKit
       - run: swift build --product FSearchBench -Xswiftc -warnings-as-errors
@@ -54,10 +71,32 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app
-      - run: scripts/setup-rust.sh
+      - name: Cache pinned daemon binary
+        id: daemon-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            Vendor/fsearch
+            Vendor/fsearch.rev
+          key: ${{ runner.os }}-daemon-universal-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('scripts/build-daemon.sh') }}
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/setup-rust.sh
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/build-daemon.sh
+      - name: Verify cached daemon binary
+        if: steps.daemon-cache.outputs.cache-hit == 'true'
+        run: |
+          test -x Vendor/fsearch || { echo "::error::cached Vendor/fsearch is missing or not executable"; exit 1; }
+          rev=$(grep -m1 '^REV=' scripts/build-daemon.sh | grep -o '[0-9a-f]\{40\}' || true)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not read REV from scripts/build-daemon.sh"; exit 1; }
+          [ "$(cat Vendor/fsearch.rev)" = "$rev" ] || { echo "::error::cached Vendor/fsearch.rev does not match pinned $rev"; exit 1; }
       - run: scripts/install-xcodegen.sh
-      - run: scripts/build-daemon.sh
       - run: scripts/generate-project.sh
+      - name: Cache SwiftPM packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: build/SourcePackages
+          key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
       - run: >
           xcodebuild -project FSearch.xcodeproj -scheme FSearch -configuration Debug
           -onlyUsePackageVersionsFromResolvedFile -derivedDataPath build -destination 'generic/platform=macOS'
@@ -204,22 +243,47 @@ jobs:
       # runner as the keys, so code from the build can still tamper with files or leave a
       # background process behind. Splitting build and sign into two jobs would remove that.
       - name: Check the environment before the keychain is unlocked
-        shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
+        shell: /usr/bin/perl -T {0}
         run: |
-          bad=0
-          while IFS='=' read -r name _; do
-            case "$name" in
-              DYLD_*|LD_*|BASH_ENV|ENV|BASH_FUNC_*|CDPATH|GIT_EXEC_PATH|GIT_CONFIG*|SSH_ASKPASS|DEVELOPER_DIR|TOOLCHAINS)
-                echo "::error::$name is set; an earlier step altered the environment"; bad=1 ;;
-            esac
-          done < <(/usr/bin/env)
+          use strict;
+          use warnings;
+          my @bad_re = (
+            qr/^DYLD_/,
+            qr/^LD_/,
+            qr/^BASH_ENV$/,
+            qr/^ENV$/,
+            qr/^BASH_FUNC_/,
+            qr/^CDPATH$/,
+            qr/^GIT_EXEC_PATH$/,
+            qr/^GIT_CONFIG/,
+            qr/^SSH_ASKPASS$/,
+            qr/^DEVELOPER_DIR$/,
+            qr/^TOOLCHAINS$/,
+            qr/^ZDOTDIR$/,
+            qr/^PERL5/,
+            qr/^PERLLIB$/,
+          );
+          my $bad = 0;
+          for my $name (sort keys %ENV) {
+            for my $re (@bad_re) {
+              if ($name =~ $re) {
+                print "::error::${name} is set; an earlier step altered the environment\n";
+                $bad = 1;
+                last;
+              }
+            }
+          }
           # The signing steps reset PATH to /usr/bin:/bin:/usr/sbin:/sbin, so the system
           # copies of their tools are what run. The runner's own PATH (Homebrew first) is
           # not checked: a Homebrew shasum there is never called.
-          for t in xcrun security ditto shasum codesign hdiutil base64; do
-            [ -x "/usr/bin/$t" ] || { echo "::error::/usr/bin/$t is missing"; bad=1; }
-          done
-          [ "$bad" -eq 0 ]
+          for my $t (qw(xcrun security ditto shasum codesign hdiutil base64)) {
+            my $p = "/usr/bin/$t";
+            if (!(-f $p && -x $p)) {
+              print "::error::${p} is missing\n";
+              $bad = 1;
+            }
+          }
+          exit $bad;
       - name: Import signing certificate
         shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
         env:
@@ -269,6 +333,11 @@ jobs:
         run: |
           export PATH=/usr/bin:/bin:/usr/sbin:/sbin
           scripts/release.sh --sign "${GITHUB_REF_NAME#v}"
+      - name: Delete signing keychain
+        shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
+        run: |
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          /usr/bin/security delete-keychain "$KEYCHAIN" || true
       - name: Attest build provenance
         id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -281,16 +350,21 @@ jobs:
           subject-path: build/release/*.dmg
           sbom-path: build/sbom/fsearch-daemon-${{ github.ref_name }}.cdx.json
       - name: Draft GitHub release
+        shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
         env:
           GH_TOKEN: ${{ github.token }}
           ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
           SBOM_ATTESTATION_BUNDLE: ${{ steps.attest-sbom.outputs.bundle-path }}
         run: |
-          set -euo pipefail
-          DMG=$(ls build/release/*.dmg)
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin
+          set -u
+          shopt -s nullglob
+          dmgs=(build/release/*.dmg)
+          [ "${#dmgs[@]}" -eq 1 ] || { echo "::error::expected 1 DMG in build/release, found ${#dmgs[@]}"; exit 1; }
+          DMG="${dmgs[0]}"
           SBOM="build/sbom/fsearch-daemon-${GITHUB_REF_NAME}.cdx.json"
-          cp "$ATTESTATION_BUNDLE" "$DMG.intoto.jsonl"
-          cp "$SBOM_ATTESTATION_BUNDLE" "$SBOM.intoto.jsonl"
+          /bin/cp "$ATTESTATION_BUNDLE" "$DMG.intoto.jsonl"
+          /bin/cp "$SBOM_ATTESTATION_BUNDLE" "$SBOM.intoto.jsonl"
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "FSearch ${GITHUB_REF_NAME#v}" \
             --notes "Draft. Verify the download with the instructions in .github/SECURITY.md." \
             "$DMG" "$DMG.sha256" "$DMG.intoto.jsonl" "$SBOM" "$SBOM.intoto.jsonl"
@@ -324,8 +398,25 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app
-      - run: scripts/setup-rust.sh
-      - run: scripts/build-daemon.sh --host-only
+      - name: Cache pinned daemon binary
+        id: daemon-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            Vendor/fsearch
+            Vendor/fsearch.rev
+          key: ${{ runner.os }}-daemon-host-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('scripts/build-daemon.sh') }}
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/setup-rust.sh
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/build-daemon.sh --host-only
+      - name: Verify cached daemon binary
+        if: steps.daemon-cache.outputs.cache-hit == 'true'
+        run: |
+          test -x Vendor/fsearch || { echo "::error::cached Vendor/fsearch is missing or not executable"; exit 1; }
+          rev=$(grep -m1 '^REV=' scripts/build-daemon.sh | grep -o '[0-9a-f]\{40\}' || true)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not read REV from scripts/build-daemon.sh"; exit 1; }
+          [ "$(cat Vendor/fsearch.rev)" = "$rev" ] || { echo "::error::cached Vendor/fsearch.rev does not match pinned $rev"; exit 1; }
       - name: Run benchmarks and compare against ci-macos-26 baseline
         run: |
           rc=0

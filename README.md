@@ -14,14 +14,16 @@ Press a hotkey, type, and find any file by name, or search inside text and code 
 ## Features
 
 - Launcher panel on ⌥Space (configurable), with file icons, match highlighting and the folder in grey.
+- **Everything-style Search Window (v2):** multi-window search browser (`⌘N`) with sortable/resizable/reorderable columns, match toggles (Match Case, Whole Word, Regex, Search in Path), clickable filter chips (`type:`, `kind:`, `ext:`, `in:`, `size:`, `mtime:`), Quick Filters & persistent Saved Searches sidebar (including rename), multi-select actions, drag-out, **Copy Search Link**, and a toggleable Quick Look preview pane (`⌥⌘P`).
+- **Settings → Search interface** switcher to pick **Launcher Panel (Classic)** or **Search Window (New)** as your default UI for the hotkey, menu-bar **Search…**, reopen, and `fsearch://` links.
 - Search by name, search inside text and code files, or find definitions.
-- Query filters such as `ext:`, `in:`, `type:`, `size:` and `mtime:`. Type `?` for the cheat sheet.
-- Recent files when the query is empty. Reopen the panel within 60 seconds to resume.
+- Query filters such as `ext:`, `in:`, `type:`, `size:` and `mtime:`. Type `?` in the panel for the cheat sheet.
+- Recent files when the panel query is empty. Reopen the panel within 60 seconds to resume.
 - Actions: open, open at a line in your editor, reveal in Finder, Quick Look, copy path, copy file, open with, open folder in Terminal, move to Trash, and drag a result out.
 - Four-step onboarding, with a warning if another launcher holds your hotkey.
-- App commands in the panel: type `settings`, `preferences` or `prefs` to get to Settings, or press `⌘/` for the FSearch menu.
-- Automation: `fsearch://search?q=…` URL scheme and a **Search Files** action for Apple Shortcuts.
-- Accessibility: adapts to Reduce Motion, Reduce Transparency and Increase Contrast, with VoiceOver labels and keyboard defaults.
+- App commands in the panel: type `settings`, `preferences` or `prefs` to get to Settings, `window` or `browser` to open a Search Window, or press `⌘/` for the FSearch menu.
+- Automation: `fsearch://search?q=…&ui=panel|window` URL scheme and Apple Shortcuts actions (**Search Files** and **Run Saved Search**).
+- Localized in 8 languages (`en`, `ja`, `zh-Hans`, `es`, `fr`, `de`, `ko`, `pt-BR`) and accessible (Reduce Motion, Reduce Transparency, Increase Contrast, VoiceOver labels, and keyboard defaults).
 - Settings for the hotkey, the editor for content results, Open FSearch at login, and an in-app uninstall ("Remove Background Helper and Data…").
 - A quiet menu-bar reminder when Full Disk Access is off, and a Help menu with Report an Issue… (a pre-filled GitHub report without paths or queries).
 - Debug mode with Index Details, a local Search Log and timings.
@@ -78,9 +80,9 @@ make test     # run the FSearchKit tests
 
 | Path | What it holds |
 |---|---|
-| `App/` | The app: panel, actions, daemon manager, onboarding, settings, debug views, updater |
+| `App/` | The app: launcher panel (`App/Panel/`), Search Window (`App/Window/`), App Intents (`App/Intents/`), actions, daemon manager, onboarding, settings, debug views, updater |
 | `AppTests/` | The app's unit tests, hosted in the app with fakes for the daemon, login items and Trash, and windows that never show (run in CI) |
-| `AppUITests/` | End-to-end UI tests: the panel, keys, actions, Settings and the menu-bar item against a throwaway daemon (`make ui`, needs a GUI session) |
+| `AppUITests/` | 38 end-to-end UI tests covering the classic Launcher Panel (28) and Search Window + UI switcher (10) against a throwaway daemon (`make ui`, needs a GUI session) |
 | `Packages/FSearchKit/` | Core logic and its unit and integration tests |
 | `scripts/` | Daemon build, release, benchmark, UI smoke and docs check scripts |
 | `bench/` | Benchmark baseline and notes |

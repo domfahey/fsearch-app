@@ -29,7 +29,8 @@ cleanup() {
     kill -9 "$DP" 2>/dev/null
     wait "$DP" 2>/dev/null
   fi
-  [ -n "$H" ] && rm -rf "$H"
+  # rm -rf only a directory that still looks like ours, never an empty or reassigned $H.
+  case "$H" in /private/tmp/fsa-ui.?*) rm -rf "$H" ;; esac
   [ -n "$LOG" ] && rm -f "$LOG"
   # The app's test-mode defaults suite (AppDefaults.testSuiteName, plus any legacy ~/Library/Preferences files).
   rm -f "$HOME"/Library/Preferences/com.domfahey.fsearch.apptests.*.plist
@@ -37,7 +38,9 @@ cleanup() {
 }
 trap cleanup EXIT
 # A short path under /private/tmp: a Unix socket path can be at most 104 bytes.
-H=/private/tmp/fsa-ui-$(openssl rand -hex 3)
+H=$(mktemp -d /private/tmp/fsa-ui.XXXXXX) || { echo "ui-smoke: cannot create a temp dir" >&2; exit 1; }
+H=$(cd "$H" && pwd -P) || exit 1
+case "$H" in /private/tmp/fsa-ui.?*) ;; *) echo "ui-smoke: unexpected temp dir: $H" >&2; exit 1 ;; esac
 LOG=$(mktemp -t ui-smoke)
 SOCK="$H/Library/Application Support/FSearch/fsearch.sock"
 REAL_LOG="$HOME/Library/Logs/FSearch/searches.jsonl"

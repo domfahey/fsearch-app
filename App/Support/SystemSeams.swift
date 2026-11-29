@@ -89,12 +89,41 @@ enum CodeSignature {
     /// Everything, resources included.
     nonisolated static let fullFlags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate)
 
-    /// Which check ran; tests read ``checks``.
-    enum Check: Equatable { case identity, full }
-    /// Every check that ran, in order (not cache hits).
-    private(set) static var checks: [Check] = []
-    /// Validates `app` against `requirement` with `flags`; tests replace it.
-    static var validator: @Sendable (URL, String, SecCSFlags) -> Bool = validate
+    #if DEBUG
+        /// Which check ran; tests read ``checks``.
+        enum Check: Equatable { case identity, full }
+        /// Every check that ran, in order (not cache hits).
+        private(set) static var checks: [Check] = []
+        /// Validates `app` against `requirement` with `flags`; tests replace it.
+        static var validator: @Sendable (URL, String, SecCSFlags) -> Bool = validate
+        /// Monotonic clock seam for testing TTL expiration; defaults to `ContinuousClock.now`.
+        static var now: () -> ContinuousClock.Instant = { .now }
+        /// Full-check TTL; tests can override if needed.
+        static var fullCheckTTL: Duration = .seconds(300)
+        /// Cache entry counts for tests asserting stale stamp eviction.
+        static var cacheCounts: (identity: Int, full: Int) { (identity.count, full.count) }
+
+        /// Forgets every answer and restores the real validator; tests call it.
+        static func reset() {
+            generation &+= 1
+            for task in pending.values { task.cancel() }
+            identity = [:]
+            full = [:]
+            pending = [:]
+            checks = []
+            validator = validate
+            now = { .now }
+            fullCheckTTL = .seconds(300)
+        }
+
+        /// Waits for every full check in flight; tests call it.
+        static func settle() async {
+            while let task = pending.values.first { await task.value }
+        }
+    #else
+        private static let fullCheckTTL: Duration = .seconds(300)
+        private static func now() -> ContinuousClock.Instant { .now }
+    #endif
 
     private struct Key: Hashable {
         let path: String
@@ -110,62 +139,109 @@ enum CodeSignature {
             for t in stamp { h.combine(t?.tv_sec); h.combine(t?.tv_nsec) }
         }
     }
+
+    private struct FullEntry {
+        let ok: Bool
+        let checkedAt: ContinuousClock.Instant
+    }
+
     private static var identity: [Key: Bool] = [:]
-    private static var full: [Key: Bool] = [:]
+    private static var full: [Key: FullEntry] = [:]
     private static var pending: [Key: Task<Void, Never>] = [:]
-
-    /// Forgets every answer and restores the real validator; tests call it.
-    static func reset() {
-        identity = [:]
-        full = [:]
-        pending = [:]
-        checks = []
-        validator = validate
-    }
-
-    /// Waits for every full check in flight; tests call it.
-    static func settle() async {
-        while let task = pending.values.first { await task.value }
-    }
+    private static var generation: UInt64 = 0
 
     /// Whether the app at `app` has a valid static signature, on every architecture, that satisfies
     /// `requirement`: the full check's answer once it has one, else the identity check's.
     static func satisfies(_ app: URL, requirement: String) -> Bool {
         let key = Key(path: app.path, requirement: requirement, stamp: stamp(app))
-        if let ok = full[key] { return ok }
+        if let entry = full[key] {
+            if entry.ok && (now() - entry.checkedAt) > fullCheckTTL && pending[key] == nil {
+                startFullCheck(app, requirement: requirement, key: key)
+            }
+            return entry.ok
+        }
         let ok: Bool
         if let cached = identity[key] {
             ok = cached
         } else {
-            checks.append(.identity)
-            ok = validator(app, requirement, identityFlags)
+            #if DEBUG
+                checks.append(.identity)
+                ok = validator(app, requirement, identityFlags)
+            #else
+                ok = validate(app, requirement: requirement, flags: identityFlags)
+            #endif
             identity[key] = ok
+            evictStaleKeys(for: key)
         }
         if ok && pending[key] == nil { startFullCheck(app, requirement: requirement, key: key) }
         return ok
     }
 
     private static func startFullCheck(_ app: URL, requirement: String, key: Key) {
-        checks.append(.full)
-        let validator = validator
+        #if DEBUG
+            checks.append(.full)
+            let validator = validator
+        #endif
+        let gen = generation
         pending[key] = Task {
-            let ok = await Task.detached(priority: .utility) { validator(app, requirement, fullFlags) }.value
-            full[key] = ok
+            let ok = await Task.detached(priority: .utility) {
+                #if DEBUG
+                    validator(app, requirement, fullFlags)
+                #else
+                    validate(app, requirement: requirement, flags: fullFlags)
+                #endif
+            }.value
+            guard gen == generation else { return }
+            if identity[key] != nil {
+                full[key] = FullEntry(ok: ok, checkedAt: now())
+                evictStaleKeys(for: key)
+            }
             pending[key] = nil
             if !ok { Log.actions.error("\(app.path, privacy: .private) failed its full code signature check") }
+        }
+    }
+
+    private static func evictStaleKeys(for key: Key) {
+        for existing in identity.keys where existing != key && existing.path == key.path && existing.requirement == key.requirement {
+            identity.removeValue(forKey: existing)
+        }
+        for existing in full.keys where existing != key && existing.path == key.path && existing.requirement == key.requirement {
+            full.removeValue(forKey: existing)
+        }
+        for (existing, task) in pending where existing != key && existing.path == key.path && existing.requirement == key.requirement {
+            task.cancel()
+            pending.removeValue(forKey: existing)
         }
     }
 
     /// Status change times that move when the app is replaced, updated, re-signed or edited.
     private static func stamp(_ app: URL) -> [timespec?] {
         let contents = app.appendingPathComponent("Contents")
-        return [
-            app, contents, contents.appendingPathComponent("_CodeSignature/CodeResources"), contents.appendingPathComponent("MacOS"),
+        let infoPlist = contents.appendingPathComponent("Info.plist")
+        let urls: [URL?] = [
+            app,
+            contents,
+            infoPlist,
+            executableURL(for: app, contents: contents, infoPlist: infoPlist),
+            contents.appendingPathComponent("_CodeSignature/CodeResources"),
+            contents.appendingPathComponent("MacOS"),
             contents.appendingPathComponent("Resources"),
-        ].map { url in
+        ]
+        return urls.map { url in
+            guard let url else { return nil }
             var st = stat()
             return stat(url.path, &st) == 0 ? st.st_ctimespec : nil
         }
+    }
+
+    private static func executableURL(for app: URL, contents: URL, infoPlist: URL) -> URL? {
+        if let data = try? Data(contentsOf: infoPlist),
+            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+            let name = plist["CFBundleExecutable"] as? String, !name.isEmpty
+        {
+            return contents.appendingPathComponent("MacOS").appendingPathComponent(name)
+        }
+        return Bundle(url: app)?.executableURL
     }
 
     nonisolated private static func validate(_ app: URL, requirement: String, flags: SecCSFlags) -> Bool {

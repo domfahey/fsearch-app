@@ -122,9 +122,8 @@ extension AppTests {
         }
 
         @Test func dontRemindMeStoresTheFlagThatHidesTheReminder() {
-            let name = TestEnv.unitSuite
-            let defaults = TestEnv.emptySuite(name)
-            defer { _ = TestEnv.emptySuite(name) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             #expect(!defaults.bool(forKey: "dismissedFullDiskAccessReminder"))
             let off = DaemonCondition.running(fullDiskAccess: false)
             #expect(
@@ -220,20 +219,28 @@ extension AppTests {
             #expect(numDetail.runs.first?.backgroundColor == nil)
         }
 
-        /// Render smoke test (coverage only): SwiftUI's text isn't readable in-process.
-        @Test func resultRowsRenderSmoke() async {
+        @Test func resultRowsRenderSmoke() async throws {
+            let fileItem = ResultItem.file(Wire.hit("/p/heron.txt"))
+            let lineItem = ResultItem.line(path: "/p/main.swift", match: Match(line: 3, text: "  func main()"))
+            let plainItem = ResultItem.file(Wire.hit("/p/x.txt"))
             let w = await render(
                 VStack {
-                    ResultRow(item: .file(Wire.hit("/p/heron.txt")), query: "her", selected: true)
-                    ResultRow(
-                        item: .line(path: "/p/main.swift", match: Match(line: 3, text: "  func main()")), query: "main x", selected: false)
-                    ResultRow(item: .file(Wire.hit("/p/x.txt")), query: "", selected: false)
+                    ResultRow(item: fileItem, query: "her", selected: true)
+                    ResultRow(item: lineItem, query: "main x", selected: false)
+                    ResultRow(item: plainItem, query: "", selected: false)
                 })
-            w.close()
+            defer { w.close() }
+            let fileRow = try #require(await axWait(id: "result-\(fileItem.id)", in: w))
+            #expect(fileRow.isSelected || fileRow.value == "selected")
+            #expect(fileRow.label.contains("heron.txt"))
+            let lineRow = try #require(axNode(id: "result-\(lineItem.id)", in: w))
+            #expect(!lineRow.isSelected && lineRow.value.isEmpty)
+            #expect(lineRow.label.contains("3 · func main()"))
+            let plainRow = try #require(axNode(id: "result-\(plainItem.id)", in: w))
+            #expect(!plainRow.isSelected && plainRow.value.isEmpty)
         }
 
-        /// Render smoke test (coverage only). The debug-only items are checked
-        /// end to end by AppUITests.testMenuBarItemListsTheMenu.
+        /// The debug-only menu items appear only when `debugMode` is enabled.
         @Test func menuContentRenderSmoke() async {
             for debug in [false, true] {
                 let env = TestEnv()
@@ -246,18 +253,32 @@ extension AppTests {
                         MenuContent(app: env.app)
                         MenuBarLabel(app: env.app, status: status)
                     })
-                w.close()
+                defer { w.close() }
+                #expect(await axWait("Search…", in: w) != nil)
+                #expect(axNode("New Search Window…", in: w) != nil)
+                #expect(axNode("Settings…", in: w) != nil)
+                if debug {
+                    #expect(axNode("Index Details…", in: w) != nil)
+                    #expect(axNode("Search Log…", in: w) != nil)
+                } else {
+                    let texts = axTexts(in: w)
+                    #expect(!texts.contains("Index Details…"))
+                    #expect(!texts.contains("Search Log…"))
+                }
             }
         }
 
-        /// Render smoke test (coverage only); the Settings window is checked by AppUITests.
-        @Test func settingsRenderSmoke() async {
+        /// Settings renders its controls and disables uninstall in test mode.
+        @Test func settingsRenderSmoke() async throws {
             let env = TestEnv()
             defer { env.tearDown() }
             env.workspace.apps = Dictionary(
                 uniqueKeysWithValues: Editor.allCases.map { ($0.bundleId, URL(fileURLWithPath: "/Applications/\($0.rawValue).app")) })
-            let w = await render(SettingsView().environmentObject(env.app), size: NSSize(width: 440, height: 200))
-            w.close()
+            let w = await render(SettingsView().environmentObject(env.app), size: NSSize(width: 440, height: 600))
+            defer { w.close() }
+            #expect(await axWait("Debug mode", in: w) != nil)
+            #expect(axNode(id: "searchInterfacePicker", in: w) != nil)
+            #expect(try #require(axNode("Remove Background Helper and Data…", in: w)).isEnabled == false)
         }
 
         @Test func indexDetailsInEveryState() async {

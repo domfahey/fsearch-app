@@ -85,17 +85,39 @@ enum SearchWindowActions {
         return true
     }
 
+    /// Opens each unique selected file with `appURL`, recording existing files in Recents.
+    static func openWith(
+        _ rows: [SearchWindowRow], appURL: URL, app: AppState,
+        onError: @escaping @MainActor (String) -> Void
+    ) {
+        let paths = uniquePaths(rows)
+        guard !paths.isEmpty else { return }
+        for path in paths {
+            if FileActions.workspace.fileInfo(atPath: path) != nil {
+                app.openedRecent(path)
+            }
+            FileActions.openWith(path, app: appURL, onError: onError)
+        }
+    }
+
     /// Opens Terminal in the folder containing the first selected row.
     static func openTerminal(_ rows: [SearchWindowRow], onError: @escaping @MainActor (String) -> Void) {
         guard let first = rows.first else { return }
         FileActions.openTerminal(at: first.path, onError: onError)
     }
 
-    /// Toggles the Quick Look panel for the first selected row.
+    /// Toggles the Quick Look panel for the first selected row (`⌘Y`).
     @discardableResult
     static func toggleQuickLook(_ rows: [SearchWindowRow], onError: @MainActor (String) -> Void) -> Bool {
         guard let first = rows.first else { return false }
         return FileActions.quickLook(first.path, onError: onError)
+    }
+
+    /// Opens or switches the Quick Look panel to the first selected row without closing an open preview.
+    @discardableResult
+    static func showQuickLook(_ rows: [SearchWindowRow], onError: @MainActor (String) -> Void) -> Bool {
+        guard let first = rows.first else { return false }
+        return FileActions.showQuickLook(first.path, onError: onError)
     }
 
     /// Moves all unique selected files to the Trash, updates Recents, reports successfully trashed paths

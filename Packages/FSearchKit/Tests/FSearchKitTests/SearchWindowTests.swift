@@ -41,7 +41,7 @@ import Testing
         let withChips = SearchWindowQuery.compile(
             rawQuery: "report", mode: .names,
             chips: [SearchFilterChip(kind: .ext, value: "pdf"), SearchFilterChip(kind: .size, value: ">1mb")])
-        #expect(withChips == .names(query: "report ext:pdf size:>1mb", limit: 1000, clientFilter: nil))
+        #expect(withChips == .names(query: "ext:pdf size:>1mb report", limit: 1000, clientFilter: nil))
 
         let chipOnly = SearchWindowQuery.compile(
             rawQuery: "", mode: .names, chips: [SearchFilterChip(kind: .type, value: "code")])
@@ -71,7 +71,7 @@ import Testing
         let single = SearchWindowQuery.compile(
             rawQuery: "Foo.bar ext:swift", mode: .names,
             options: SearchMatchOptions(matchCase: true, wholeWord: true))
-        #expect(single == .names(query: #"ext:swift re:(?-i)\b(?:Foo\.bar)\b"#, limit: 1000, clientFilter: nil))
+        #expect(single == .names(query: #"re:(?-i)\b(?:Foo\.bar)\b ext:swift"#, limit: 1000, clientFilter: nil))
 
         // Regex + searchInPath + matchCase + wholeWord.
         let regexPath = SearchWindowQuery.compile(
@@ -116,7 +116,7 @@ import Testing
 
         let literal = SearchWindowQuery.compile(
             rawQuery: "needle ext:swift", mode: .content, chips: [SearchFilterChip(kind: .folder, value: "~/src")])
-        #expect(literal == .grep(filters: "ext:swift in:~/src limit:1000", pattern: "needle", mode: .literal, limit: 1000))
+        #expect(literal == .grep(filters: "limit:1000 in:~/src ext:swift", pattern: "needle", mode: .literal, limit: 1000))
 
         let caseWhole = SearchWindowQuery.compile(
             rawQuery: "foo.bar", mode: .content, options: SearchMatchOptions(matchCase: true, wholeWord: true))
@@ -133,7 +133,7 @@ import Testing
 
         let inline = SearchWindowQuery.compile(
             rawQuery: "ext:rs grep:TODO", mode: .names, options: SearchMatchOptions(matchCase: true))
-        #expect(inline == .grep(filters: "ext:rs limit:1000", pattern: "(?-i)TODO", mode: .regex, limit: 1000))
+        #expect(inline == .grep(filters: "limit:1000 ext:rs", pattern: "(?-i)TODO", mode: .regex, limit: 1000))
 
         let explicitContentLimit = SearchWindowQuery.compile(rawQuery: "needle ext:swift limit:25", mode: .content)
         #expect(
@@ -149,13 +149,218 @@ import Testing
             rawQuery: "ext:rs grep:TODO", mode: .names, defaultLimit: 200)
         #expect(
             customInlineDefault
-                == .grep(filters: "ext:rs limit:200", pattern: "TODO", mode: .literal, limit: 200))
+                == .grep(filters: "limit:200 ext:rs", pattern: "TODO", mode: .literal, limit: 200))
     }
 
     @Test func pageRequestClampsOffsetAndLimit() {
         let req = SearchWindowQuery.PageRequest(query: "test", mode: .names, offset: -5, limit: 0, sort: .defaultSort)
         #expect(req.offset == 0)
         #expect(req.limit == 1)
+    }
+
+    @Test func typePresetsIncludesFont() {
+        let fontChip = SearchFilterChip.typePresets.first { $0.kind == .type && $0.value == "font" }
+        #expect(fontChip != nil)
+        #expect(fontChip?.token == "type:font")
+        #expect(fontChip?.title == String(localized: "Fonts", bundle: .module))
+        #expect(fontChip?.title == "Fonts")
+    }
+
+    @Test func unbalancedQuotesDoNotSwallowChipsLimitsOrRegexTokens() {
+        // .names fast path with unbalanced quote + active chip: chip must not be swallowed.
+        let fastUnbalanced = SearchWindowQuery.compile(
+            rawQuery: "\"hello", mode: .names,
+            chips: [SearchFilterChip(kind: .type, value: "code")])
+        guard case let .names(fastQ, _, _) = fastUnbalanced else {
+            Issue.record("expected names query")
+            return
+        }
+        let fastSplit = QuerySplit.split(fastQ)
+        #expect(fastSplit.filters == "type:code")
+        #expect(fastQ.hasPrefix("type:code "))
+
+        // .content with unbalanced quote in existingFilters + active chip: limit and chip must not be swallowed.
+        let contentUnbalanced = SearchWindowQuery.compile(
+            rawQuery: "TODO in:\"~/My Docs", mode: .content,
+            chips: [SearchFilterChip(kind: .ext, value: "swift")])
+        guard case let .grep(cFilters, cPattern, _, _) = contentUnbalanced else {
+            Issue.record("expected grep query")
+            return
+        }
+        #expect(cPattern == "TODO")
+        let cWords = QuerySplit.words(cFilters)
+        #expect(cWords.contains("limit:1000"))
+        #expect(cWords.contains("ext:swift"))
+        #expect(QuerySplit.hasLimitWord(cFilters))
+
+        // Inline grep in .names mode with unbalanced quote in existingFilters + active chip.
+        let inlineUnbalanced = SearchWindowQuery.compile(
+            rawQuery: "grep:TODO in:\"~/My Docs", mode: .names,
+            chips: [SearchFilterChip(kind: .ext, value: "swift")])
+        guard case let .grep(iFilters, iPattern, _, _) = inlineUnbalanced else {
+            Issue.record("expected inline grep query")
+            return
+        }
+        #expect(iPattern == "TODO")
+        let iWords = QuerySplit.words(iFilters)
+        #expect(iWords.contains("limit:1000"))
+        #expect(iWords.contains("ext:swift"))
+        #expect(QuerySplit.hasLimitWord(iFilters))
+
+        // .names with match toggles + unbalanced quote in existingFilters: chip and re:/path: must not be swallowed.
+        let toggleUnbalanced = SearchWindowQuery.compile(
+            rawQuery: "Foo in:\"~/My Docs", mode: .names,
+            options: SearchMatchOptions(matchCase: true),
+            chips: [SearchFilterChip(kind: .ext, value: "swift")])
+        guard case let .names(tQ, _, _) = toggleUnbalanced else {
+            Issue.record("expected names toggle query")
+            return
+        }
+        let tWords = QuerySplit.words(tQ)
+        #expect(tWords.contains("ext:swift"))
+        #expect(tWords.contains("re:(?-i)Foo"))
+
+        let pathToggleUnbalanced = SearchWindowQuery.compile(
+            rawQuery: "Foo in:\"~/My Docs", mode: .names,
+            options: SearchMatchOptions(matchCase: true, searchInPath: true),
+            chips: [SearchFilterChip(kind: .ext, value: "swift")])
+        guard case let .names(pQ, _, _) = pathToggleUnbalanced else {
+            Issue.record("expected path toggle query")
+            return
+        }
+        let pWords = QuerySplit.words(pQ)
+        #expect(pWords.contains("ext:swift"))
+        #expect(pWords.contains("path:(?-i)Foo"))
+    }
+
+    @Test func quoteFilterValueAndRegexQuotesEscapeSafely() {
+        // Non-regex filter values strip quotes so an unclosed quote never breaks daemon word splitting.
+        let noSpaceQuoted = SearchWindowQuery.quoteFilterValue("a\"b")
+        #expect(!noSpaceQuoted.contains("\""))
+        #expect(noSpaceQuoted == "ab")
+
+        let spacedQuoted = SearchWindowQuery.quoteFilterValue("a \"b\"")
+        #expect(spacedQuoted == "\"a b\"")
+
+        // Regex mode preserves literal quotes as \x22 in re:/path: so daemon tokenization never strips or breaks on them.
+        let reNoSpace = SearchWindowQuery.compile(
+            rawQuery: "a\"b", mode: .names, options: SearchMatchOptions(regex: true))
+        #expect(reNoSpace == .names(query: #"re:a\x22b"#, limit: 1000, clientFilter: nil))
+
+        let reSpaced = SearchWindowQuery.compile(
+            rawQuery: "a \"b\"", mode: .names, options: SearchMatchOptions(regex: true))
+        #expect(reSpaced == .names(query: #"re:"a \x22b\x22""#, limit: 1000, clientFilter: nil))
+
+        let pathSpaced = SearchWindowQuery.compile(
+            rawQuery: "a \"b\"", mode: .names, options: SearchMatchOptions(regex: true, searchInPath: true))
+        #expect(pathSpaced == .names(query: #"path:"a \x22b\x22""#, limit: 1000, clientFilter: nil))
+
+        // Combining marks attached to U+0022 ("́) must still be stripped/escaped at the Unicode scalar level
+        // so Rust's scalar-based split_words cannot break out of quotes and inject daemon filters (e.g. grep:).
+        let combiningBreakout = "\"\u{0301} grep:SECRET"
+        let quotedFilter = SearchWindowQuery.quoteFilterValue(combiningBreakout)
+        #expect(quotedFilter == "\"\u{0301} grep:SECRET\"")
+        #expect(quotedFilter.unicodeScalars.count { $0 == UnicodeScalar(0x22 as UInt8) } == 2)
+        #expect(QuerySplit.contentSearch("in:\(quotedFilter)") == nil)
+
+        if case let .names(optQ, _, _) = SearchWindowQuery.compile(
+            rawQuery: combiningBreakout, mode: .names, options: SearchMatchOptions(matchCase: true))
+        {
+            #expect(QuerySplit.contentSearch(optQ) == nil)
+            #expect(optQ.unicodeScalars.count { $0 == UnicodeScalar(0x22 as UInt8) } == 2)
+        } else {
+            Issue.record("expected .names for matchCase combining quote input")
+        }
+
+        if case let .names(reQ, _, _) = SearchWindowQuery.compile(
+            rawQuery: combiningBreakout, mode: .names, options: SearchMatchOptions(regex: true))
+        {
+            #expect(QuerySplit.contentSearch(reQ) == nil)
+            #expect(reQ == #"re:"\x22"# + "\u{0301} grep:SECRET\"")
+            #expect(reQ.unicodeScalars.count { $0 == UnicodeScalar(0x22 as UInt8) } == 2)
+        } else {
+            Issue.record("expected .names for regex combining quote input")
+        }
+
+        let chipBreakout = SearchWindowQuery.compile(
+            rawQuery: "", mode: .names,
+            chips: [SearchFilterChip(kind: .folder, value: combiningBreakout)])
+        if case let .names(chipQ, _, _) = chipBreakout {
+            #expect(QuerySplit.contentSearch(chipQ) == nil)
+            #expect(chipQ.unicodeScalars.count { $0 == UnicodeScalar(0x22 as UInt8) } == 2)
+        } else {
+            Issue.record("expected .names for folder chip combining quote input")
+        }
+    }
+
+    @Test func wholeWordHandlesNonWordBoundariesInNamesAndContent() throws {
+        // Single-term Names with non-word start/end must not place \b on a non-word edge.
+        let env = SearchWindowQuery.compile(rawQuery: ".env", mode: .names, options: SearchMatchOptions(wholeWord: true))
+        #expect(env == .names(query: #"re:(?:^|[^\p{L}\p{N}_])(?:\.env)\b"#, limit: 1000, clientFilter: nil))
+
+        let gitignore = SearchWindowQuery.compile(rawQuery: ".gitignore", mode: .names, options: SearchMatchOptions(wholeWord: true))
+        #expect(gitignore == .names(query: #"re:(?:^|[^\p{L}\p{N}_])(?:\.gitignore)\b"#, limit: 1000, clientFilter: nil))
+
+        let cpp = SearchWindowQuery.compile(rawQuery: "c++", mode: .names, options: SearchMatchOptions(wholeWord: true))
+        #expect(cpp == .names(query: #"re:\b(?:c\+\+)(?:$|[^\p{L}\p{N}_])"#, limit: 1000, clientFilter: nil))
+
+        let mainActor = SearchWindowQuery.compile(
+            rawQuery: "@MainActor", mode: .names, options: SearchMatchOptions(wholeWord: true))
+        #expect(mainActor == .names(query: #"re:(?:^|[^\p{L}\p{N}_])(?:@MainActor)\b"#, limit: 1000, clientFilter: nil))
+
+        let define = SearchWindowQuery.compile(
+            rawQuery: "#define", mode: .names, options: SearchMatchOptions(wholeWord: true))
+        #expect(define == .names(query: ##"re:(?:^|[^\p{L}\p{N}_])(?:\#define)\b"##, limit: 1000, clientFilter: nil))
+
+        // Multi-term Names with non-word terms.
+        let multiGitignore = SearchWindowQuery.compile(
+            rawQuery: ".gitignore readme", mode: .names, options: SearchMatchOptions(wholeWord: true))
+        guard case let .names(mgQ, _, mgFilter) = multiGitignore else {
+            Issue.record("expected multi-term names query")
+            return
+        }
+        #expect(mgQ.contains(#"re:(?:^|[^\p{L}\p{N}_])(?:\.gitignore)\b"#))
+        #expect(mgFilter?.matches(path: "/repo/.gitignore readme.txt") == true)
+        #expect(mgFilter?.matches(path: "/repo/foo.gitignore readme.txt") == false)
+
+        let multiCpp = SearchWindowQuery.compile(
+            rawQuery: "c++ primer", mode: .names, options: SearchMatchOptions(wholeWord: true))
+        guard case let .names(_, _, mcFilter) = multiCpp else {
+            Issue.record("expected multi-term c++ query")
+            return
+        }
+        #expect(mcFilter?.matches(path: "/books/c++ primer.pdf") == true)
+        #expect(mcFilter?.matches(path: "/books/c++20 primer.pdf") == false)
+
+        let multiCppAnchor = SearchWindowQuery.compile(
+            rawQuery: "c++ a", mode: .names, options: SearchMatchOptions(wholeWord: true))
+        guard case let .names(mcaQ, _, _) = multiCppAnchor else {
+            Issue.record("expected c++ anchor query")
+            return
+        }
+        #expect(mcaQ.contains(#"re:\b(?:c\+\+)(?:$|[^\p{L}\p{N}_])"#))
+
+        // Inside Files grep with non-word wholeWord terms.
+        let grepEnv = SearchWindowQuery.compile(
+            rawQuery: ".env", mode: .content, options: SearchMatchOptions(wholeWord: true))
+        #expect(grepEnv == .grep(filters: "limit:1000", pattern: #"(?i)(?:^|[^\p{L}\p{N}_])(?:\.env)\b"#, mode: .regex, limit: 1000))
+
+        let grepCpp = SearchWindowQuery.compile(
+            rawQuery: "c++", mode: .content, options: SearchMatchOptions(wholeWord: true))
+        #expect(grepCpp == .grep(filters: "limit:1000", pattern: #"(?i)\b(?:c\+\+)(?:$|[^\p{L}\p{N}_])"#, mode: .regex, limit: 1000))
+
+        let grepMainActor = SearchWindowQuery.compile(
+            rawQuery: "@MainActor", mode: .content, options: SearchMatchOptions(matchCase: true, wholeWord: true))
+        #expect(
+            grepMainActor
+                == .grep(
+                    filters: "limit:1000", pattern: #"(?-i)(?:^|[^\p{L}\p{N}_])(?:@MainActor)\b"#, mode: .regex, limit: 1000))
+
+        let grepDefine = SearchWindowQuery.compile(
+            rawQuery: "#define", mode: .content, options: SearchMatchOptions(wholeWord: true))
+        #expect(
+            grepDefine
+                == .grep(filters: "limit:1000", pattern: ##"(?i)(?:^|[^\p{L}\p{N}_])(?:\#define)\b"##, mode: .regex, limit: 1000))
     }
 }
 
@@ -193,6 +398,74 @@ import Testing
         #expect(line.lineNumber == 42)
         #expect(line.matchText == "let x = 1")
         #expect(line.size == nil && line.mtime == nil)
+    }
+
+    @Test func rowPreFormatsModifiedDate() {
+        let dated = SearchWindowRow(
+            item: .file(Hit(path: "/tmp/report.pdf", kind: "file", size: 512, mtime: 1_700_000_000, score: 10)))
+        #expect(dated.modifiedAt != nil)
+        #expect(!dated.modifiedFormatted.isEmpty)
+        #expect(dated.modifiedFormatted != "–")
+        #expect(dated.modifiedFormatted == dated.modifiedAt?.formatted(date: .abbreviated, time: .shortened))
+
+        let zeroMtime = SearchWindowRow(
+            item: .file(Hit(path: "/tmp/Folder", kind: "dir", size: 0, mtime: 0, score: 1)))
+        #expect(zeroMtime.modifiedAt == nil)
+        #expect(zeroMtime.modifiedFormatted == "–")
+
+        let line = SearchWindowRow(item: .line(path: "/tmp/main.swift", match: Match(line: 3, text: "hello")))
+        #expect(line.modifiedAt == nil)
+        #expect(line.modifiedFormatted == "–")
+    }
+
+    @Test func grepLinesRespectCapAndPreserveMetadata() {
+        let files = (0..<300).map { i in
+            let matches = (0..<5).map { j in
+                Match(line: j + 1, text: "  match \(i)-\(j)  ")
+            }
+            return FileMatches(path: "/Users/test/dir\u{202E}\(i)/file_\(i).swift", matches: matches)
+        }
+        let reply = GrepReply(tookUs: 420, complete: true, files: files)
+
+        let capped = SearchWindowRow.lines(from: reply, limit: 1000)
+        #expect(capped.rows.count == 1000)
+        #expect(capped.hitRowCap)
+
+        for index in [0, 4, 5, 500, 999] {
+            let fileIdx = index / 5
+            let matchIdx = index % 5
+            let expected = SearchWindowRow(
+                item: .line(path: files[fileIdx].path, match: files[fileIdx].matches[matchIdx]))
+            let actual = capped.rows[index]
+            #expect(actual == expected)
+            #expect(actual.name == expected.name)
+            #expect(actual.rawName == expected.rawName)
+            #expect(actual.folder == expected.folder)
+            #expect(actual.rawFolder == expected.rawFolder)
+            #expect(actual.kindLabel == expected.kindLabel)
+            #expect(actual.lineNumber == expected.lineNumber)
+            #expect(actual.matchText == expected.matchText)
+        }
+
+        let early = SearchWindowRow.lines(from: reply, limit: 2)
+        #expect(early.rows.count == 2)
+        #expect(early.hitRowCap)
+        #expect(early.rows.map(\.lineNumber) == [1, 2])
+        #expect(early.rows.allSatisfy { $0.path == files[0].path })
+
+        let smallReply = GrepReply(
+            tookUs: 10, complete: true,
+            files: [
+                FileMatches(path: "/tmp/a.swift", matches: [Match(line: 1, text: "a"), Match(line: 2, text: "b")]),
+                FileMatches(path: "/tmp/b.swift", matches: [Match(line: 3, text: "c"), Match(line: 4, text: "d")]),
+            ])
+        let underCap = SearchWindowRow.lines(from: smallReply, limit: 10)
+        #expect(underCap.rows.count == 4)
+        #expect(!underCap.hitRowCap)
+
+        let exactCap = SearchWindowRow.lines(from: smallReply, limit: 4)
+        #expect(exactCap.rows.count == 4)
+        #expect(exactCap.hitRowCap)
     }
 
     @Test func sortsEveryColumnAscendingDescendingAndBreaksTiesDeterministically() {
@@ -376,6 +649,23 @@ import Testing
         UserDefaults(suiteName: suite)!.set(Data("not-json".utf8), forKey: SavedSearchStore.storageKey)
         #expect(store.load().isEmpty)
     }
+
+    @Test func concurrentAddPersistsEverySavedSearch() async {
+        let (store, suite) = freshStore()
+        defer { cleanup(suite) }
+
+        let count = 20
+        await withTaskGroup(of: Void.self) { group in
+            for i in 0..<count {
+                group.addTask {
+                    store.add(SavedSearch(name: "Search-\(i)", query: "q\(i)"))
+                }
+            }
+        }
+        let persisted = store.load()
+        #expect(persisted.count == count)
+        #expect(Set(persisted.map(\.name)) == Set((0..<count).map { "Search-\($0)" }))
+    }
 }
 
 @Suite @MainActor struct SearchWindowModelTests {
@@ -440,7 +730,7 @@ import Testing
         #expect(model.chips.count == 1)
 
         model.query = "report"
-        #expect(model.pageRequest.query == "report ext:txt")
+        #expect(model.pageRequest.query == "ext:txt report")
         await model.refresh()
         #expect(model.phase == .results)
         #expect(model.rows.map(\.rawName) == ["b.txt", "a.txt"])
@@ -698,5 +988,224 @@ import Testing
         await model.refresh()
         #expect(model.rows.count == 10)
         #expect(model.hitCap)
+    }
+
+    @Test func activeInFlightSearchFollowedByHalfTypedFilterFinishesAndCancelledClearsBeforeUnwind() async {
+        // Active (non-cancelled) in-flight search followed by half-typed filter lets it finish and publish .results.
+        let gate1 = ContinuationGate()
+        let (started1, started1Cont) = AsyncStream.makeStream(of: Void.self)
+        let activeBackend = StubBackend()
+        activeBackend.state.withLock { s in
+            s.onSearch = { _, _ in
+                started1Cont.yield()
+                await gate1.wait()
+                return SearchReply(tookUs: 9, hits: [Hit(path: "/p/alpha.txt", kind: "file", size: 1, mtime: 1, score: 1)])
+            }
+        }
+        let activeModel = SearchWindowModel(names: activeBackend, content: activeBackend)
+        activeModel.query = "alpha"
+        let first = Task { await activeModel.refresh() }
+        var it1 = started1.makeAsyncIterator()
+        _ = await it1.next()
+        #expect(activeModel.phase == .loading)
+
+        activeModel.query = "alpha size:"
+        await activeModel.refresh()
+        #expect(activeModel.phase == .loading)
+        gate1.release()
+        await first.value
+        #expect(activeModel.phase == .results)
+        #expect(activeModel.rows.map(\.rawName) == ["alpha.txt"])
+
+        // Cancelled search before unwind followed by half-typed filter clears .loading to .idle.
+        let gate2 = ContinuationGate()
+        let (started2, started2Cont) = AsyncStream.makeStream(of: Void.self)
+        let cancelledBackend = StubBackend()
+        cancelledBackend.state.withLock { s in
+            s.onSearch = { _, _ in
+                started2Cont.yield()
+                await gate2.wait()
+                try Task.checkCancellation()
+                return SearchReply(tookUs: 1, hits: [])
+            }
+        }
+        let cancelledModel = SearchWindowModel(names: cancelledBackend, content: cancelledBackend)
+        cancelledModel.query = "alpha"
+        let second = Task { await cancelledModel.refresh() }
+        var it2 = started2.makeAsyncIterator()
+        _ = await it2.next()
+        #expect(cancelledModel.phase == .loading)
+        second.cancel()
+        cancelledModel.query = "alpha size:"
+        await cancelledModel.refresh()
+        #expect(cancelledModel.phase == .idle && cancelledModel.rows.isEmpty)
+        gate2.release()
+        await second.value
+        #expect(cancelledModel.phase == .idle && cancelledModel.rows.isEmpty)
+    }
+
+    @Test func multiTermMatchTogglesFilterHitsViaClientFilter() async {
+        let backend = StubBackend()
+        backend.state.withLock { s in
+            s.onSearch = { _, _ in
+                SearchReply(
+                    tookUs: 25,
+                    hits: [
+                        Hit(path: "/repo/Foo Bar.txt", kind: "file", size: 1, mtime: 1, score: 10),
+                        Hit(path: "/repo/foo bar.txt", kind: "file", size: 1, mtime: 1, score: 9),
+                        Hit(path: "/repo/Foo_Bar.txt", kind: "file", size: 1, mtime: 1, score: 8),
+                        Hit(path: "/repo/Foo Bar2.txt", kind: "file", size: 1, mtime: 1, score: 7),
+                        Hit(path: "/repo/FooBar.txt", kind: "file", size: 1, mtime: 1, score: 6),
+                    ])
+            }
+        }
+        let model = SearchWindowModel(names: backend, content: backend)
+        model.query = "Foo Bar"
+        model.options = SearchMatchOptions(matchCase: true, wholeWord: true)
+        await model.refresh()
+        #expect(model.phase == .results)
+        #expect(model.rows.map(\.rawName) == ["Foo Bar.txt"])
+    }
+
+    @Test(.enabled(if: RealDaemon.binary != nil, "Vendor/fsearch not built"))
+    func wholeWordNonWordTermsWorkEndToEndAgainstRealDaemon() async throws {
+        let daemon = try RealDaemon(files: [
+            ".env": "SECRET=1\n",
+            "foo.env": "SECRET=2\n",
+            ".gitignore": "build/\n",
+            "my.gitignore": "dist/\n",
+            "c++ guide.pdf": "pdf",
+            "c++20.pdf": "pdf",
+            "notes.swift": "#define FOO 1\n@MainActor final class A {}\n// c++ reference\n// .env file\n",
+            "other.swift": "#define2 FOO 1\n@MainActorHelper final class B {}\n// c++20 reference\n// foo.env file\n",
+        ])
+        defer { withExtendedLifetime(daemon) {} }
+        let names = DaemonClient(socketPath: daemon.socketPath, timeout: 5)
+        let content = DaemonClient(socketPath: daemon.socketPath, timeout: 5)
+        var ready = false
+        for _ in 0..<100 {
+            if let s = try? await names.status(), s.entries >= 8, s.contentDocs >= 2, s.contentPending == 0 {
+                ready = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(ready, "RealDaemon failed to index fixture files")
+
+        let model = SearchWindowModel(names: names, content: content)
+        model.options = SearchMatchOptions(wholeWord: true)
+
+        model.query = ".env"
+        await model.refresh()
+        #expect(model.rows.map(\.rawName) == [".env"])
+
+        model.query = ".gitignore"
+        await model.refresh()
+        #expect(model.rows.map(\.rawName) == [".gitignore"])
+
+        model.query = "c++"
+        await model.refresh()
+        #expect(model.rows.map(\.rawName) == ["c++ guide.pdf"])
+
+        model.mode = .content
+        model.query = "@MainActor"
+        model.options = SearchMatchOptions(matchCase: true, wholeWord: true)
+        await model.refresh()
+        #expect(model.rows.map(\.rawName) == ["notes.swift"])
+
+        model.query = "#define"
+        model.options = SearchMatchOptions(wholeWord: true)
+        await model.refresh()
+        #expect(model.rows.map(\.rawName) == ["notes.swift"])
+
+        model.query = "c++"
+        model.options = SearchMatchOptions(wholeWord: true)
+        await model.refresh()
+        #expect(model.rows.map(\.rawName) == ["notes.swift"])
+
+        model.query = ".env"
+        model.options = SearchMatchOptions(wholeWord: true)
+        await model.refresh()
+        #expect(model.rows.map(\.rawName) == ["notes.swift"])
+    }
+
+    @Test func midFlightSortChangeReSortsCompletedResults() async {
+        let gate = ContinuationGate()
+        let (started, startedCont) = AsyncStream.makeStream(of: Void.self)
+        let backend = StubBackend()
+        backend.state.withLock { s in
+            s.onSearch = { _, _ in
+                startedCont.yield()
+                await gate.wait()
+                return SearchReply(
+                    tookUs: 75,
+                    hits: [
+                        Hit(path: "/p/zeta.txt", kind: "file", size: 10, mtime: 100, score: 100),
+                        Hit(path: "/p/alpha.txt", kind: "file", size: 50, mtime: 200, score: 50),
+                        Hit(path: "/p/mid.txt", kind: "file", size: 30, mtime: 150, score: 75),
+                    ])
+            }
+        }
+        let model = SearchWindowModel(names: backend, content: backend)
+        model.query = "test"
+        #expect(model.sort == .defaultSort)
+
+        let task = Task { await model.refresh() }
+        var it = started.makeAsyncIterator()
+        _ = await it.next()
+        #expect(model.phase == .loading)
+
+        // Change sort while the search is executing off the main actor.
+        model.sort = SearchWindowSort(column: .name, direction: .ascending)
+        gate.release()
+        await task.value
+
+        #expect(model.phase == .results)
+        #expect(model.rows.map(\.rawName) == ["alpha.txt", "mid.txt", "zeta.txt"])
+
+        // Subsequent normal search with non-default sort preserves the configured sort.
+        let fastBackend = StubBackend()
+        fastBackend.state.withLock { s in
+            s.onSearch = { _, _ in
+                SearchReply(
+                    tookUs: 25,
+                    hits: [
+                        Hit(path: "/p/zeta.txt", kind: "file", size: 10, mtime: 100, score: 100),
+                        Hit(path: "/p/alpha.txt", kind: "file", size: 50, mtime: 200, score: 50),
+                    ])
+            }
+        }
+        let sortedModel = SearchWindowModel(names: fastBackend, content: fastBackend)
+        sortedModel.sort = SearchWindowSort(column: .size, direction: .descending)
+        sortedModel.query = "fast"
+        await sortedModel.refresh()
+        #expect(sortedModel.phase == .results)
+        #expect(sortedModel.rows.map(\.rawName) == ["alpha.txt", "zeta.txt"])
+    }
+}
+
+private final class ContinuationGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cont: CheckedContinuation<Void, Never>?
+    private var released = false
+
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let resumeNow = lock.withLock { () -> Bool in
+                if released { return true }
+                cont = c
+                return false
+            }
+            if resumeNow { c.resume() }
+        }
+    }
+
+    func release() {
+        let c = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            released = true
+            defer { cont = nil }
+            return cont
+        }
+        c?.resume()
     }
 }

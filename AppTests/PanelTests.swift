@@ -294,5 +294,174 @@ extension AppTests {
             await env.app.search.refresh()
             #expect(status.restartBudget.used == 0)
         }
+
+        @Test func shouldRefreshOnPresentAvoidsDuplicateOnlyWhenReusingViewWithChangedQuery() {
+            // !reusingView (first mount or different app): always refreshes on present.
+            #expect(PanelController.shouldRefreshOnPresent(reusingView: false, previousQuery: "", nextQuery: ""))
+            #expect(PanelController.shouldRefreshOnPresent(reusingView: false, previousQuery: "", nextQuery: "needle"))
+            #expect(PanelController.shouldRefreshOnPresent(reusingView: false, previousQuery: "old", nextQuery: "new"))
+            // Reusing view with same query: .onChange(of: model.query) won't fire, so present must refresh.
+            #expect(PanelController.shouldRefreshOnPresent(reusingView: true, previousQuery: "needle", nextQuery: "needle"))
+            // Reusing view with changed query: .onChange(of: model.query) will fire, so present skips duplicate refresh.
+            #expect(!PanelController.shouldRefreshOnPresent(reusingView: true, previousQuery: "", nextQuery: "needle"))
+            #expect(!PanelController.shouldRefreshOnPresent(reusingView: true, previousQuery: "old", nextQuery: "new"))
+        }
+
+        @Test func runSearchWindowOpensEmptyWhileAppMenuCarriesOverQueryAndMode() {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let savedOpen = SearchWindowManager.open
+            let savedOpenWithMode = SearchWindowManager.openWithMode
+            var openQueries: [String] = []
+            var carryCalls: [(query: String, mode: SearchMode)] = []
+            SearchWindowManager.open = { _, query in openQueries.append(query) }
+            SearchWindowManager.openWithMode = { _, query, mode in carryCalls.append((query, mode)) }
+            defer {
+                SearchWindowManager.open = savedOpen
+                SearchWindowManager.openWithMode = savedOpenWithMode
+            }
+
+            let pc = PanelController()
+            pc.show(app: env.app)
+            defer { pc.hide(returnFocus: false) }
+            // Typing "window" to surface AppCommand.searchWindow must not pre-fill "window" into the new window.
+            env.app.search.query = "window"
+            env.app.search.mode = .names
+            pc.run(.searchWindow)
+
+            #expect(openQueries == [""])
+            #expect(carryCalls.isEmpty)
+            #expect(!pc.isVisible)
+
+            // Opening Search Window from the FSearch menu (⌘/) still carries over query and non-names mode.
+            env.app.search.query = "needle"
+            env.app.search.mode = .content
+            AppMenuActions.run(.searchWindow, app: env.app)
+            #expect(carryCalls.count == 1)
+            #expect(carryCalls.first?.query == "needle")
+            #expect(carryCalls.first?.mode == .content)
+        }
+
+        @Test func searchViewHandlePrecedence() {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let recent = env.file("recent.txt")
+            env.app.openedRecent(recent)
+
+            let held = HeldKeyBox()
+            let t0 = ContinuousClock.now
+            var now = t0
+            held.uptime = { now }
+            let menu = AppMenuState(held: held)
+            let viewState = PanelViewState()
+            var effects: [(PanelEffect, [String])] = []
+            var commands: [AppCommand] = []
+            let view = SearchView(
+                model: env.app.search, viewState: viewState, held: held, keys: PanelKeyFeed(),
+                geometry: PanelGeometry(), menu: menu, isVisible: { true },
+                onEffect: { e, items in effects.append((e, items.map(\.path))) },
+                onSelect: { _ in },
+                onCommand: { commands.append($0) },
+                app: env.app
+            )
+
+            // 1. FSearch menu takes precedence: ⌘/ opens it, typing goes to filter (.ignored), ↵ runs menu action.
+            #expect(view.handle(PanelInput.Press(key: "/", characters: "/", command: true)) == .handled)
+            #expect(menu.isOpen)
+            #expect(view.handle(PanelInput.Press(key: "g", characters: "g")) == .ignored)
+            menu.model.filter = "github"
+            #expect(view.handle(PanelInput.Press(key: .return)) == .handled)
+            #expect(!menu.isOpen)
+            #expect(env.workspace.opened.last?.absoluteString == "https://github.com/domfahey/fsearch-app")
+            #expect(effects.isEmpty)
+
+            // 2. PanelInput.key & swallows when menu is closed.
+            #expect(view.handle(PanelInput.Press(key: "a", characters: "a")) == .ignored)
+            #expect(view.handle(PanelInput.Press(key: .return, option: true)) == .handled)
+            #expect(view.handle(PanelInput.Press(key: .return, isRepeat: true)) == .handled)
+            #expect(effects.isEmpty && held.key.held == nil)
+
+            // 3. ExternalOpenGuard blocks activation keys during the guard window, while allowing navigation.
+            held.external.arm(at: t0)
+            now = t0.advanced(by: .milliseconds(100))
+            #expect(view.handle(PanelInput.Press(key: .return)) == .handled)
+            #expect(effects.isEmpty && held.key.held == nil)
+            #expect(view.handle(PanelInput.Press(key: .downArrow)) == .handled)
+            #expect(viewState.state.selection == 0)  // 1 recent row -> clamped to 0, didn't activate
+            #expect(effects.allSatisfy { $0.0 == .none })
+            effects.removeAll()
+
+            // 4. After the guard window expires, PanelInput.gate holds when results aren't current, and acts when current.
+            now = t0.advanced(by: ExternalOpenGuard.window)
+            env.app.search.query = "pending"
+            #expect(view.handle(PanelInput.Press(key: .return)) == .handled)
+            #expect(held.key.held == .enter)
+            #expect(effects.isEmpty)
+
+            held.key.cancel()
+            env.app.search.query = ""
+            #expect(view.handle(PanelInput.Press(key: .return)) == .handled)
+            #expect(held.key.held == nil)
+            #expect(effects.count == 1)
+            #expect(effects.first?.0 == .open(0))
+            #expect(effects.first?.1 == [recent])
+            #expect(commands.isEmpty)
+        }
+
+        @Test func returnOnSelectedSavedSearchRunsOnSavedSearchAndRendersSection() async throws {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let saved = SavedSearch(name: "Swift Docs", query: "doc", mode: .content)
+            _ = env.app.savedSearches.add(saved)
+            env.daemon.onSearch = { _ in SearchReply(tookUs: 1, hits: []) }
+            env.app.search.query = "swift"
+            await env.app.search.refresh()
+
+            let viewState = PanelViewState(state: PanelState(selection: 0), savedSearches: [saved])
+            var ran: [SavedSearch] = []
+            let view = SearchView(
+                model: env.app.search, viewState: viewState, held: HeldKeyBox(), keys: PanelKeyFeed(),
+                geometry: PanelGeometry(), menu: AppMenuState(), isVisible: { true },
+                onEffect: { _, _ in }, onSelect: { _ in }, onCommand: { _ in },
+                onSavedSearch: { ran.append($0) }, app: env.app
+            )
+
+            #expect(view.handle(PanelInput.Press(key: .return)) == .handled)
+            #expect(ran == [saved])
+
+            let hosted = SearchView(
+                model: env.app.search, viewState: PanelViewState(savedSearches: []), held: HeldKeyBox(), keys: PanelKeyFeed(),
+                geometry: PanelGeometry(), menu: AppMenuState(), isVisible: { true },
+                onEffect: { _, _ in }, onSelect: { _ in }, onCommand: { _ in },
+                onSavedSearch: { ran.append($0) }
+            ).environmentObject(env.app)
+            let w = await render(hosted)
+            defer { w.close() }
+            NotificationCenter.default.post(name: SavedSearchStore.didChangeNotification, object: env.app.savedSearches)
+            #expect(await axWait("Saved Searches", in: w) != nil)
+            try #require(await axWait(id: "saved-\(saved.id.uuidString)", in: w)).press()
+            #expect(ran == [saved, saved])
+        }
+
+        @Test func panelControllerLoadsSavedSearchesAndRunsSavedSearchThroughSeam() {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let saved = SavedSearch(name: "Project Notes", query: "notes")
+            _ = env.app.savedSearches.add(saved)
+
+            var opened: [SavedSearch] = []
+            let prev = SearchWindowManager.openSavedSearch
+            SearchWindowManager.openSavedSearch = { _, s in opened.append(s) }
+            defer { SearchWindowManager.openSavedSearch = prev }
+
+            let pc = PanelController()
+            pc.show(app: env.app)
+            defer { pc.hide(returnFocus: false) }
+            #expect(pc.viewState.savedSearches == [saved])
+
+            pc.run(saved)
+            #expect(opened == [saved])
+            #expect(!pc.isVisible)
+        }
     }
 }

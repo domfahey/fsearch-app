@@ -75,7 +75,12 @@ trap sweep_test_defaults EXIT
 # FSearchKit line coverage from SwiftPM (llvm-cov), gated by --min.
 kit_coverage() {
   echo "== FSearchKit (swift test --enable-code-coverage)"
-  ( cd Packages/FSearchKit && swift test --enable-code-coverage > "$OUT_ABS/kit.log" 2>&1 ) || { tail -20 "$OUT_ABS/kit.log"; echo "coverage: FSearchKit tests failed" >&2; return 1; }
+  ( cd Packages/FSearchKit && swift test --enable-code-coverage > "$OUT_ABS/kit.log" 2>&1 ) || {
+    grep -E '✘|Issue recorded|Expectation failed' "$OUT_ABS/kit.log" | head -40 || true
+    tail -20 "$OUT_ABS/kit.log"
+    echo "coverage: FSearchKit tests failed" >&2
+    return 1
+  }
   local pkg=Packages/FSearchKit bin prof
   bin=$(find "$pkg/.build" -name FSearchKitPackageTests.xctest -path '*debug*' | head -1)
   prof=$pkg/.build/debug/codecov/default.profdata
@@ -153,8 +158,10 @@ EXCLUDE = {
         "SystemWorkspace.trash(_:)",
     ],
     "Updater.swift": [                                            # Sparkle
-        # The rest of the update items are tested with an unstarted controller.
-        "static Updater.start()", "closure #1 in CheckForUpdatesButton.body.getter",
+        # Live Sparkle delegate/check pass-through closures never run in test mode.
+        "closure #1 in variable initialization expression of static Updater.checkForUpdates",
+        "closure #1 in static Updater.start()",
+        "closure #2 in static Updater.start()",
     ],
     "Seams.swift": [                                              # NSApp.activate
         "closure #1 in default argument 1 of static AppActivation.live(inert:activate:)",

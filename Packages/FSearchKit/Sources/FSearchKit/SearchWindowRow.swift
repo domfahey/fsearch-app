@@ -74,6 +74,8 @@ public struct SearchWindowRow: Equatable, Identifiable, Sendable {
     public let mtime: Int64?
     /// Modification date derived from `mtime`.
     public let modifiedAt: Date?
+    /// Human-readable modification timestamp (`"–"` when `modifiedAt` is `nil`).
+    public let modifiedFormatted: String
     /// Match relevance score from the daemon.
     public let score: Int32
     /// True when the entry is a directory (`kind == "dir"`).
@@ -85,42 +87,153 @@ public struct SearchWindowRow: Equatable, Identifiable, Sendable {
 
     /// Builds a table row from a ``ResultItem`` without touching disk.
     public init(item: ResultItem) {
-        self.id = item.id
-        self.item = item
-        self.path = item.path
         let nsPath = item.path as NSString
         let last = nsPath.lastPathComponent
         let parent = nsPath.deletingLastPathComponent
-        self.rawName = last
-        self.name = DisplaySafe.name(last)
-        self.rawFolder = parent
-        self.folder = DisplaySafe.name((parent as NSString).abbreviatingWithTildeInPath)
+        let safeName = DisplaySafe.name(last)
+        let safeFolder = DisplaySafe.name((parent as NSString).abbreviatingWithTildeInPath)
 
         switch item {
         case let .file(hit):
             let dir = hit.kind == "dir"
-            self.isDirectory = dir
-            self.kindCode = hit.kind
-            self.size = dir ? nil : hit.size
-            self.sizeFormatted = dir ? "–" : ByteCountFormatter.string(fromByteCount: Int64(clamping: hit.size), countStyle: .file)
-            self.mtime = hit.mtime
-            self.modifiedAt = hit.mtime > 0 ? Date(timeIntervalSince1970: TimeInterval(hit.mtime)) : nil
-            self.score = hit.score
-            self.kindLabel = Self.describeKind(kindCode: hit.kind, fileName: last)
-            self.lineNumber = nil
-            self.matchText = nil
+            let modifiedAt = hit.mtime > 0 ? Date(timeIntervalSince1970: TimeInterval(hit.mtime)) : nil
+            self.init(
+                item: item,
+                rawName: last,
+                name: safeName,
+                rawFolder: parent,
+                folder: safeFolder,
+                size: dir ? nil : hit.size,
+                sizeFormatted: dir ? "–" : ByteCountFormatter.string(fromByteCount: Int64(clamping: hit.size), countStyle: .file),
+                kindCode: hit.kind,
+                kindLabel: Self.describeKind(kindCode: hit.kind, fileName: last),
+                mtime: hit.mtime,
+                modifiedAt: modifiedAt,
+                modifiedFormatted: modifiedAt?.formatted(date: .abbreviated, time: .shortened) ?? "–",
+                score: hit.score,
+                isDirectory: dir,
+                lineNumber: nil,
+                matchText: nil)
         case let .line(_, match):
-            self.isDirectory = false
-            self.kindCode = "match"
-            self.size = nil
-            self.sizeFormatted = "–"
-            self.mtime = nil
-            self.modifiedAt = nil
-            self.score = 0
-            self.kindLabel = Self.describeKind(kindCode: "file", fileName: last)
-            self.lineNumber = match.line
-            self.matchText = DisplaySafe.name(match.text.trimmingCharacters(in: .whitespaces))
+            self.init(
+                lineItem: item,
+                rawName: last,
+                name: safeName,
+                rawFolder: parent,
+                folder: safeFolder,
+                kindLabel: Self.describeKind(kindCode: "file", fileName: last),
+                match: match)
         }
+    }
+
+    init(
+        item: ResultItem,
+        rawName: String,
+        name: String,
+        rawFolder: String,
+        folder: String,
+        size: UInt64?,
+        sizeFormatted: String,
+        kindCode: String,
+        kindLabel: String,
+        mtime: Int64?,
+        modifiedAt: Date?,
+        modifiedFormatted: String,
+        score: Int32,
+        isDirectory: Bool,
+        lineNumber: Int?,
+        matchText: String?
+    ) {
+        self.id = item.id
+        self.item = item
+        self.path = item.path
+        self.rawName = rawName
+        self.name = name
+        self.rawFolder = rawFolder
+        self.folder = folder
+        self.size = size
+        self.sizeFormatted = sizeFormatted
+        self.kindCode = kindCode
+        self.kindLabel = kindLabel
+        self.mtime = mtime
+        self.modifiedAt = modifiedAt
+        self.modifiedFormatted = modifiedFormatted
+        self.score = score
+        self.isDirectory = isDirectory
+        self.lineNumber = lineNumber
+        self.matchText = matchText
+    }
+
+    init(
+        lineItem item: ResultItem,
+        rawName: String,
+        name: String,
+        rawFolder: String,
+        folder: String,
+        kindLabel: String,
+        match: Match
+    ) {
+        self.init(
+            item: item,
+            rawName: rawName,
+            name: name,
+            rawFolder: rawFolder,
+            folder: folder,
+            size: nil,
+            sizeFormatted: "–",
+            kindCode: "match",
+            kindLabel: kindLabel,
+            mtime: nil,
+            modifiedAt: nil,
+            modifiedFormatted: "–",
+            score: 0,
+            isDirectory: false,
+            lineNumber: match.line,
+            matchText: DisplaySafe.name(match.text.trimmingCharacters(in: .whitespaces)))
+    }
+
+    /// Builds capped content-match rows from a ``GrepReply``, computing per-file path and kind metadata once per file.
+    ///
+    /// Stops creating rows once `rows.count` reaches `limit` and sets `hitRowCap` to `true` when `limit` was reached.
+    public static func lines(
+        from reply: GrepReply,
+        limit: Int = SearchWindowQuery.defaultLimit
+    ) -> (rows: [SearchWindowRow], hitRowCap: Bool) {
+        guard limit > 0 else { return ([], true) }
+        var estimated = 0
+        for file in reply.files {
+            estimated += file.matches.count
+            if estimated >= limit {
+                estimated = limit
+                break
+            }
+        }
+        var rows: [SearchWindowRow] = []
+        rows.reserveCapacity(estimated)
+        for file in reply.files {
+            guard !file.matches.isEmpty else { continue }
+            let nsPath = file.path as NSString
+            let last = nsPath.lastPathComponent
+            let parent = nsPath.deletingLastPathComponent
+            let safeName = DisplaySafe.name(last)
+            let safeFolder = DisplaySafe.name((parent as NSString).abbreviatingWithTildeInPath)
+            let kindLabel = describeKind(kindCode: "file", fileName: last)
+            for match in file.matches {
+                rows.append(
+                    SearchWindowRow(
+                        lineItem: .line(path: file.path, match: match),
+                        rawName: last,
+                        name: safeName,
+                        rawFolder: parent,
+                        folder: safeFolder,
+                        kindLabel: kindLabel,
+                        match: match))
+                if rows.count >= limit {
+                    return (rows, true)
+                }
+            }
+        }
+        return (rows, false)
     }
 
     /// Derives a concise localized Kind label from the daemon kind and extension without touching disk.

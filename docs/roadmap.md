@@ -10,7 +10,7 @@ The launcher panel, opened with a shortcut. It searches by name, inside files, a
 
 Also in v1:
 
-- App commands in the panel ("settings" opens Settings) and the panel's FSearch menu (`⌘/`).
+- App commands in the panel ("settings" opens Settings, "window" opens a Search Window) and the panel's FSearch menu (`⌘/`), plus matching saved-search rows that open in a Search Window.
 - `fsearch://` URL scheme ([URL scheme](reference/url-scheme.md)) and the **Search Files** Shortcuts action ([Shortcuts](reference/shortcuts.md)).
 - Accessibility support (Reduce Motion, Reduce Transparency, Increase Contrast, VoiceOver labels and traits, keyboard defaults) and localized String Catalogs (8 languages shipped).
 - Open FSearch at login.
@@ -21,6 +21,7 @@ Also in v1:
 ## Next
 
 - Additional community translations beyond the initial 8 shipped languages (English, Japanese, Simplified Chinese, Spanish, French, German, Korean, and Brazilian Portuguese).
+- Post-`0.1.0` daemon strategy decision ([ADR 0021](adr/0021-daemon-fork-vs-upstream-strategy.md)) for >1,000-row paging (`offset`/`sort`/`total_hits`), bundled helper `daemon.log` (`--log-file`), `status.version`, and daemon-side socket peer code-signature verification.
 
 ## v2: an Everything-style search window
 
@@ -28,17 +29,17 @@ A full window for when the panel isn't enough, modelled on [Everything](https://
 
 Implemented on `main`:
 
-- One search field over a dense results table that updates as you type, across the whole disk (Names, Inside Files, and Definitions modes).
+- One search field over a dense results table that updates as you type, across the whole disk (Names, Inside Files, and Definitions modes), with off-`@MainActor` row formatting and sorting.
 - Columns for name, folder, size, kind and date modified. Sort by any column; resize and reorder columns.
 - A status bar with the result count (noting when the 1,000-result cap is reached), selection count/size, and search time.
-- Toggles for match case, whole word, regex and search-in-path, plus clickable `type:`, `kind:`, `ext:`, `in:`, `size:` and `mtime:` filter chips.
-- Built-in quick filters and user-saved searches in a toggleable sidebar.
-- Keyboard first: the same actions as the panel, multi-select, context menu, and drag out.
-- A toggleable Quick Look preview pane and inside-file results with the matching line.
-- More than one independent search window open at a time (`⌘N`).
+- Toggles for match case, whole word, regex and search-in-path, plus clickable `type:` (including `type:font`), `kind:`, `ext:`, `in:`, `size:` and `mtime:` filter chips.
+- Built-in quick filters and user-saved searches (save, rename, delete, cross-window sync) in a toggleable sidebar, matching **Saved Searches** rows in the Classic Panel (opening directly in a Search Window), plus **Run Saved Search** integration in Apple Shortcuts.
+- Keyboard first: the same actions as the panel (`⌘C` Copy Path(s) table-focused, `⌘⇧C` Copy File(s), `⌘Y` Quick Look with selection follow, `⌘⌫` Trash), multi-select, context menu (with **Open With** and non-toggle **Quick Look**), and drag out.
+- A toggleable Quick Look preview pane (100 ms `QLPreviewView` debounce and clean teardown) and inside-file results with the matching line.
+- More than one independent search window open at a time (`⌘N`), plus **Copy Search Link** (`SearchURL.fromSearchWindow`).
 - **Search interface** switcher in Settings (choose Classic Panel or Search Window as the default UI, with `ui=panel` / `ui=window` URL override in `fsearch://search`).
 
-Still planned once upstream `fsearch` adds server-side `offset` paging and sorting: scrolling past the 1,000-result cap across arbitrarily large result sets (`SearchWindowQuery.PageRequest` already reserves the `offset`/`limit`/`sort` contract).
+Still planned once the daemon adds server-side `offset` paging and sorting ([ADR 0021](adr/0021-daemon-fork-vs-upstream-strategy.md)): scrolling past the 1,000-result cap across arbitrarily large result sets (`SearchWindowQuery.PageRequest` already reserves the `offset`/`limit`/`sort` contract).
 
 ## Later
 

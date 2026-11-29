@@ -51,6 +51,16 @@ extension AppTests {
             // The FSearch menu draws inside the panel; About is the one row that would show a window.
             pc.menu.toggle()
             AppMenuActions.showAbout()
+            let swm = SearchWindowManager()
+            defer { swm.closeAll() }
+            let searchWindowID = swm.openWindow(app: env.app, initialQuery: "safety")
+            let searchWindow = swm.windows[searchWindowID]
+            #expect(searchWindow != nil)
+            #expect(searchWindow?.canBecomeKey == false)
+            #expect(searchWindow?.canBecomeMain == false)
+            #expect(swm.activateOrOpen(app: env.app) == searchWindowID)
+            swm.toggle(app: env.app)
+            #expect(SearchWindowView.pickFolder(override: nil) == nil)
             let w = await render(Text("render"), size: NSSize(width: 100, height: 40))
             defer { w.close() }
             #expect(w.canBecomeKey == false)
@@ -61,8 +71,11 @@ extension AppTests {
             try? await Task.sleep(for: .milliseconds(300))
 
             #expect(NSApp.keyWindow == nil)
+            #expect(NSApp.mainWindow == nil)
             let key = NSApp.windows.filter(\.isKeyWindow)
             #expect(key.isEmpty, "key: \(key.map { NSStringFromClass(type(of: $0)) })")
+            let main = NSApp.windows.filter(\.isMainWindow)
+            #expect(main.isEmpty, "main: \(main.map { NSStringFromClass(type(of: $0)) })")
             let shown = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0 && !Self.isStatusItem($0) }
             #expect(shown.isEmpty, "visible: \(shown.map { "\(NSStringFromClass(type(of: $0))) '\($0.title)' \($0.frame)" })")
             #expect(!QLPreviewPanel.sharedPreviewPanelExists() || !QLPreviewPanel.shared().isVisible)
@@ -224,6 +237,15 @@ extension AppTests {
             let prefs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")
             let names = (try? FileManager.default.contentsOfDirectory(atPath: prefs.path)) ?? []
             #expect(!names.contains { $0.hasPrefix("com.domfahey.fsearch.apptests.") })
+        }
+
+        /// `TestEnv.makeSuite()` returns an isolated suite whose `tearDown` clears all written keys.
+        @Test func makeSuiteTearDownClearsWrittenValues() {
+            let (defaults, tearDown) = TestEnv.makeSuite()
+            defaults.set("saved", forKey: "sampleKey")
+            #expect(defaults.string(forKey: "sampleKey") == "saved")
+            tearDown()
+            #expect(defaults.object(forKey: "sampleKey") == nil)
         }
     }
 }

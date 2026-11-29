@@ -16,7 +16,7 @@ Never commit keys, certificates, provisioning profiles, notary API keys or the S
 - **Xcode 16 or later** (Swift 6). The app and FSearchKit are tested with Xcode 26.6. The Makefile and scripts use `DEVELOPER_DIR` if it is set, otherwise the Xcode that `xcode-select -p` reports. Select one with `sudo xcode-select -s /Applications/Xcode.app`, or `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 - **Rust** through [rustup](https://rustup.rs), with both macOS targets: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 - **XcodeGen**: `scripts/install-xcodegen.sh ~/.local/share/xcodegen` installs the pinned, checksum-verified release that CI uses (it empties that folder first) and prints its `bin` folder; add that folder to your `PATH`. `brew install xcodegen` also works, but its version floats. `make install` runs it only if `xcodegen` is missing.
-- **python3**, which `scripts/check-links.sh` uses. macOS and Xcode's command-line tools provide it.
+- **python3**, which `scripts/check-links.sh` and `scripts/check-strings.sh` use (`make doctor` checks it). macOS and Xcode's command-line tools provide it.
 - **Network access** the first time you build the daemon. `scripts/build-daemon.sh` clones the pinned fsearch commit from GitHub.
 - Optional: `shellcheck` and `actionlint`. `make lint` skips them with a message when they are missing. CI runs both. `OPTIONAL=1 make install` installs both with Homebrew.
 
@@ -48,10 +48,10 @@ xcodebuild -project FSearch.xcodeproj -scheme FSearch -configuration Debug \
 | Kind of change | Where it goes |
 |---|---|
 | Pure logic with no UI or system calls, such as query splitting, the wire format, the search model and the daemon plan | `Packages/FSearchKit`, with unit tests there |
-| Glue between the app and macOS, such as the panel, menus, onboarding, settings and the updater | `App/` |
+| Glue between the app and macOS, such as the panel, Search Window (`App/Window/`), menus, onboarding, settings and the updater | `App/` |
 | A call to something macOS owns, such as `SMAppService`, `NSWorkspace`, the Trash or Sparkle | A protocol (a seam) in `App/Support/Seams.swift` or `SystemSeams.swift`. Add a fake to `AppTests/Support/Fakes.swift` and test against it. |
 | A test of app code | `AppTests/`. For a view, render it off screen with `render(_:)` and read or press it through its accessibility tree (`axNode`, in `AppTests/Support/Accessibility.swift`). Never press a button that opens a real window or quits. |
-| An App Intent for Shortcuts | `App/Intents/`. Test it in `AppTests/AppIntentsTests.swift` by swapping the intent's `backendFactory` seam (`App/Intents/SearchFilesIntent.swift`) for a fake. See [Shortcuts](docs/reference/shortcuts.md). |
+| App Intents for Shortcuts (**Search Files**, **Run Saved Search**) | `App/Intents/`. Test them in `AppTests/AppIntentsTests.swift` by swapping the `backendFactory` and `savedSearchesFactory` seams (`App/Intents/SearchFilesIntent.swift`) for fakes. See [Shortcuts](docs/reference/shortcuts.md). |
 | A user-facing string | Swift source, then `make strings` to update the two String Catalogs (see [Localization](#localization)) |
 | A test that drives the real UI | `AppUITests/` (see the focus-safety rule below) |
 
@@ -63,7 +63,7 @@ Two modes keep tests away from your real setup. **Test mode** starts when you pa
 |---|---|---|---|
 | FSearchKit unit and integration tests, against a real daemon in a temporary `HOME` | `make test` | Yes | Yes, on macOS 26 with a 95% coverage gate |
 | AppTests, the app's unit tests, in an inert host with fakes | `make apptest` or `scripts/coverage.sh --unit-only` | Yes. The host shows nothing and takes no focus. | Yes, with a 95% coverage gate |
-| UI and end-to-end tests (AppUITests, 28 tests, ~2 min) | `make ui` | No. It synthesizes keystrokes. Use a hands-off GUI session. | No |
+| UI and end-to-end tests (AppUITests, 38 tests: 28 in `PanelUITests.swift` + 10 in `SearchWindowUITests.swift`) | `make ui` | No. It synthesizes keystrokes. Use a hands-off GUI session. | No |
 | Benchmarks | `scripts/bench.sh --report-only --skip-daemon` (or `make bench` for the full run) | Yes | Yes, gated against `ci-macos-26` (warns on busy runner) |
 
 **Focus-safety rule.** AppTests must never show a window, take the keyboard or bring FSearch to the front, because you may be working at the Mac. A test that needs real focus or keystrokes belongs in AppUITests. While AppUITests run, leave the Mac alone.
@@ -72,7 +72,7 @@ Two modes keep tests away from your real setup. **Test mode** starts when you pa
 
 | Task | Command | Raw equivalent |
 |---|---|---|
-| Lint (swift-format, links, credits, appcast checks, shell scripts, workflows) | `make lint` | see the `lint` target in the [Makefile](Makefile) |
+| Lint (swift-format, links, 8-locale strings, credits, appcast checks, shell scripts, workflows) | `make lint` | see the `lint` target in the [Makefile](Makefile) |
 | Warnings as errors | `make type` | `swift build --build-tests -Xswiftc -warnings-as-errors` and `swift build --product FSearchBench -Xswiftc -warnings-as-errors` in the package, plus a warnings check of the app build |
 | Lint, type and test together | `make check` | |
 | Lint, type, test and both 95% coverage gates (excludes `bench`) | `make ci` | |
@@ -111,16 +111,16 @@ Two modes keep tests away from your real setup. **Test mode** starts when you pa
 - Write user-facing text as SwiftUI literals (`Text("Search")`) or `String(localized:)`. In FSearchKit, pass `bundle: .module`, as in `Packages/FSearchKit/Sources/FSearchKit/Messages.swift`.
 - Use `Text(verbatim:)` for technical tokens that must not be translated, such as accessibility values built from data.
 - After you add or change text, run `make strings`. It does a full `xcodebuild`, so it takes a while. It syncs both String Catalogs from the compiler output.
-- Commit both catalogs: `App/Resources/Localizable.xcstrings` and `Packages/FSearchKit/Sources/FSearchKit/Resources/Localizable.xcstrings`.
-- `AppTests/LocalizationTests.swift` and `Packages/FSearchKit/Tests/FSearchKitTests/LocalizationTests.swift` check that the catalogs are compiled into the bundles and resolve in English.
+- Populate translations for all 8 locales (`de`, `en`, `es`, `fr`, `ja`, `ko`, `pt-BR`, `zh-Hans`) in both catalogs and commit them: `App/Resources/Localizable.xcstrings` and `Packages/FSearchKit/Sources/FSearchKit/Resources/Localizable.xcstrings`.
+- `make lint` and CI run `scripts/check-strings.sh` (plus `scripts/test-check-strings.sh`), which rejects stale keys and any missing, untranslated, or empty entry across all 8 locales. `AppTests/LocalizationTests.swift` and `Packages/FSearchKit/Tests/FSearchKitTests/LocalizationTests.swift` also check that the catalogs are compiled into the bundles and resolve across all 8 locales.
 
 ## URL scheme and App Intents
 
-The `fsearch://search?q=` URL scheme ([URL scheme](docs/reference/url-scheme.md)) and the Search Files intent ([Shortcuts](docs/reference/shortcuts.md)) are tested in layers:
+The `fsearch://search?q=` URL scheme ([URL scheme](docs/reference/url-scheme.md)) and the **Search Files** / **Run Saved Search** intents ([Shortcuts](docs/reference/shortcuts.md)) are tested in layers:
 
-- Parsing and query logic live in FSearchKit (`SearchURL`, `ShortcutSearch`), with tests in `Packages/FSearchKit/Tests/FSearchKitTests/SearchURLTests.swift` and `ShortcutSearchTests.swift`.
+- Parsing and query logic live in FSearchKit (`SearchURL`, `ShortcutSearch`, `SearchWindowQuery`), with tests in `Packages/FSearchKit/Tests/FSearchKitTests/SearchURLTests.swift`, `ShortcutSearchTests.swift`, and `SearchWindowTests.swift`.
 - The app delegate's URL handling is tested in `AppTests/URLSchemeTests.swift`.
-- The intent's `backendFactory` seam (`App/Intents/SearchFilesIntent.swift`) lets `AppTests/AppIntentsTests.swift` run it against a fake backend, never your real daemon.
+- The intents' `backendFactory` and `savedSearchesFactory` seams (`App/Intents/SearchFilesIntent.swift`) let `AppTests/AppIntentsTests.swift` run them against fakes, never your real daemon or `UserDefaults`.
 - To try it by hand, start a throwaway daemon (see [Running your own build](#running-your-own-build)), launch a Debug build with `-FSEARCH_SOCKET <throwaway socket>`, then run `open 'fsearch://search?q=hello'`.
 
 ## Tests

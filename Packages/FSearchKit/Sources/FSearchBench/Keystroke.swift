@@ -58,6 +58,10 @@ enum Fixtures {
     let gr = Fixtures.grepReplyLine(files: 50)
     b.measure("decode.search50") { blackHole(try? DaemonClient.decodeReply(sr, as: SearchReply.self)) }
     b.measure("decode.grep50") { blackHole(try? DaemonClient.decodeReply(gr, as: GrepReply.self)) }
+    if b.config.wants("decode.search1000") {
+        let sr1000 = Fixtures.searchReplyLine(hits: 1000)
+        b.measure("decode.search1000") { blackHole(try? DaemonClient.decodeReply(sr1000, as: SearchReply.self)) }
+    }
 
     // DebugFormat per-row formatters (no disk fixture needed).
     b.measure("debugformat.row") {
@@ -100,6 +104,43 @@ enum Fixtures {
         if b.config.wants("debugformat.shown.10k") {
             let rows = reader.entries()
             b.measure("debugformat.shown.10k", ops: 1) { blackHole(DebugFormat.shown(rows, filter: "LATTICE")) }
+        }
+    }
+}
+
+/// Everything-style Search Window pure paths (query compilation, client-side filtering, 1k-row sort).
+@MainActor func benchWindow(_ b: Bench) {
+    let chips = [
+        SearchFilterChip(kind: .folder, value: "~/Developer"),
+        SearchFilterChip(kind: .modified, value: "<7d"),
+    ]
+    let options = SearchMatchOptions(matchCase: true, wholeWord: true)
+    b.measure("window.compile") {
+        blackHole(
+            SearchWindowQuery.compile(
+                rawQuery: "heron lattice ext:rs,md", mode: .names, options: options, chips: chips))
+    }
+
+    let needs1000 = b.config.wants("window.clientFilter.1000") || b.config.wants("window.sort.1000")
+    if needs1000 {
+        let reply1000 = try! DaemonClient.decodeReply(Fixtures.searchReplyLine(hits: 1000), as: SearchReply.self)
+        if b.config.wants("window.clientFilter.1000") {
+            let filter = SearchWindowQuery.ClientFilter(
+                terms: ["heron", "lattice"], matchCase: true, wholeWord: true, searchInPath: false)
+            b.measure("window.clientFilter.1000") {
+                var matched = 0
+                for hit in reply1000.hits where filter.matches(path: hit.path) {
+                    matched &+= 1
+                }
+                blackHole(matched)
+            }
+        }
+        if b.config.wants("window.sort.1000") {
+            let rows1000 = reply1000.hits.map { SearchWindowRow(item: .file($0)) }
+            let byName = SearchWindowSort(column: .name, direction: .ascending)
+            b.measure("window.sort.1000") {
+                blackHole(SearchWindowRow.sort(rows1000, by: byName))
+            }
         }
     }
 }
