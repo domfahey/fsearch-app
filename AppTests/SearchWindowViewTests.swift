@@ -636,13 +636,11 @@ extension AppTests {
             env.app.openPrimarySearch(panel: env.panel, windows: mgr)
             #expect(mgr.openCount == 2)
             // Global-shortcut toggle with another visible titled window preserves that window instead of calling hideApp.
-            let otherTitled = NSWindow(
+            let otherTitled = HostSafeWindow(
                 contentRect: NSRect(x: -20_000, y: -20_000, width: 300, height: 200),
                 styleMask: [.titled], backing: .buffered, defer: false)
             otherTitled.isReleasedWhenClosed = false
-            otherTitled.alphaValue = 0
-            otherTitled.ignoresMouseEvents = true
-            otherTitled.orderFrontRegardless()
+            Presentation.present(otherTitled, inert: true)
             defer { otherTitled.close() }
             var hidAppWithOther = 0
             if let activeSearch = mgr.windows.values.first {
@@ -730,6 +728,436 @@ extension AppTests {
             defer { settingsWin.close() }
             let pickerNode = try #require(await axWait(id: "searchInterfacePicker", in: settingsWin))
             #expect(pickerNode.role == NSAccessibility.Role.popUpButton.rawValue)
+        }
+    }
+
+    @Suite @MainActor
+    struct SearchWindowActionsTests {
+        @Test func showQuickLookSwitchesPreviewInsteadOfClosingAndToggleStillCloses() {
+            let env = TestEnv()
+            defer {
+                QuickLookSource.shared.close()
+                env.tearDown()
+            }
+            let pathA = env.file("a.txt", "alpha")
+            let pathB = env.file("b.txt", "beta")
+            let missing = env.dir.appendingPathComponent("missing.txt").path
+            env.workspace.missing.insert(missing)
+            let rowA = SearchWindowRow(item: .file(Wire.hit(pathA)))
+
+            var errors: [String] = []
+            #expect(!FileActions.showQuickLook(missing) { errors.append($0) })
+            #expect(errors.count == 1)
+            #expect(!SearchWindowActions.showQuickLook([]) { errors.append($0) })
+
+            #expect(FileActions.showQuickLook(pathA) { errors.append($0) })
+            #expect(QuickLookSource.shared.item == URL(fileURLWithPath: pathA))
+
+            QuickLookSource.shared.previewingForTesting = true
+            #expect(FileActions.showQuickLook(pathB) { errors.append($0) })
+            #expect(QuickLookSource.shared.item == URL(fileURLWithPath: pathB))
+            #expect(QuickLookSource.shared.isPreviewing)
+
+            #expect(SearchWindowActions.showQuickLook([rowA]) { errors.append($0) })
+            #expect(QuickLookSource.shared.item == URL(fileURLWithPath: pathA))
+            #expect(QuickLookSource.shared.isPreviewing)
+
+            // ⌘Y toggle still closes when already previewing.
+            #expect(FileActions.quickLook(pathA) { errors.append($0) })
+            #expect(!QuickLookSource.shared.isPreviewing)
+        }
+
+        @Test func openWithSubmenuAndActionInvokeFileActionsOpenWithAndCapAtTwelve() async throws {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let pathA = env.file("doc.txt", "doc")
+            let pathB = env.file("other.txt", "other")
+            let line1 = SearchWindowRow(item: .line(path: pathA, match: Match(line: 1, text: "doc")))
+            let line2 = SearchWindowRow(item: .line(path: pathA, match: Match(line: 2, text: "doc2")))
+            let rowB = SearchWindowRow(item: .file(Wire.hit(pathB)))
+
+            #expect(SearchWindowContextMenu.openWithApps(for: []).isEmpty)
+            env.workspace.appsToOpen = (0..<15).map { URL(fileURLWithPath: "/Applications/App\($0).app") }
+            let listed = SearchWindowContextMenu.openWithApps(for: [line1])
+            #expect(listed.count == 12)
+
+            let chosenApp = try #require(listed.first)
+            SearchWindowActions.openWith([], appURL: chosenApp, app: env.app, onError: { _ in })
+            #expect(env.workspace.openedWith.isEmpty)
+
+            SearchWindowActions.openWith([line1, line2, rowB], appURL: chosenApp, app: env.app, onError: { _ in })
+            #expect(env.workspace.openedWith.count == 2)
+            #expect(env.workspace.openedWith[0].urls == [URL(fileURLWithPath: pathA)])
+            #expect(env.workspace.openedWith[0].app == chosenApp)
+            #expect(env.workspace.openedWith[1].urls == [URL(fileURLWithPath: pathB)])
+            #expect(env.app.recents.paths.contains(pathA))
+            #expect(env.app.recents.paths.contains(pathB))
+
+            // Rendered context menu exposes Open With enabled when apps exist and disabled when empty,
+            // and pressing an Open With button invokes FileActions.openWith.
+            let menu = SearchWindowContextMenu(rows: [line1], app: env.app, onError: { _ in })
+            let enabledMenu = await render(
+                VStack { menu },
+                size: NSSize(width: 240, height: 280))
+            defer { enabledMenu.close() }
+            let openWithNode = try #require(await axWait("Open With", in: enabledMenu))
+            #expect(openWithNode.isEnabled)
+
+            let openWithButtonsWin = await render(
+                VStack { menu.openWithMenuButtons([chosenApp]) },
+                size: NSSize(width: 240, height: 80))
+            defer { openWithButtonsWin.close() }
+            let appDisplayName = FileManager.default.displayName(atPath: chosenApp.path)
+            try #require(await axWait(appDisplayName, in: openWithButtonsWin)).press()
+            #expect(env.workspace.openedWith.count == 3)
+            #expect(env.workspace.openedWith.last?.app == chosenApp)
+
+            env.workspace.appsToOpen = []
+            let disabledMenu = await render(
+                VStack { SearchWindowContextMenu(rows: [line1], app: env.app, onError: { _ in }) },
+                size: NSSize(width: 240, height: 280))
+            defer { disabledMenu.close() }
+            let disabledOpenWith = try #require(await axWait("Open With", in: disabledMenu))
+            #expect(!disabledOpenWith.isEnabled)
+        }
+    }
+
+    @Suite @MainActor
+    struct SearchWindowViewTests {
+        @Test func quickLookFollowsSelectionWhenOwnedAndClosesOnTrash() async throws {
+            let env = TestEnv()
+            defer {
+                QuickLookSource.shared.close()
+                env.tearDown()
+            }
+            let fileA = env.file("first.txt", "one")
+            let fileB = env.file("second.txt", "two")
+            env.daemon.onSearch = { _ in SearchReply(tookUs: 50, hits: [Wire.hit(fileA), Wire.hit(fileB)]) }
+            let model = env.app.makeSearchWindowModel()
+            model.query = "txt"
+            await model.refresh()
+
+            let view = SearchWindowView(
+                model: model, savedStore: env.app.savedSearches, selection: [fileA], app: env.app
+            )
+            let w = await render(view.environmentObject(env.app), size: NSSize(width: 900, height: 500))
+            defer { w.close() }
+
+            if let qlPanel = QLPreviewPanel.shared() {
+                QuickLookSource.shared.attach(qlPanel, owner: w)
+                defer { QuickLookSource.shared.detach(qlPanel, owner: w) }
+                QuickLookSource.shared.toggle(URL(fileURLWithPath: fileA))
+                QuickLookSource.shared.previewingForTesting = true
+
+                // Ownership by `w` follows selection changes.
+                view.followQuickLookIfOwned(path: fileB)
+                #expect(QuickLookSource.shared.item == URL(fileURLWithPath: fileB))
+
+                // Non-owner window does not follow.
+                let otherWin = SearchWindowManager.makeWindow(inert: true)
+                QuickLookSource.shared.attach(qlPanel, owner: otherWin)
+                view.followQuickLookIfOwned(path: fileA)
+                #expect(QuickLookSource.shared.item == URL(fileURLWithPath: fileB))
+                QuickLookSource.shared.attach(qlPanel, owner: w)
+
+                // Trashing the currently previewed file closes Quick Look.
+                let rowB = SearchWindowRow(item: .file(Wire.hit(fileB)))
+                await view.trashRows([rowB])
+                #expect(!QuickLookSource.shared.isPreviewing)
+            }
+        }
+
+        @Test func previewPaneDebouncesQuickLookURLUpdates() async throws {
+            let rowA = SearchWindowRow(item: .file(Hit(path: "/tmp/debounce-a.txt", kind: "file", size: 10, mtime: 1, score: 1)))
+            let rowB = SearchWindowRow(item: .file(Hit(path: "/tmp/debounce-b.txt", kind: "file", size: 20, mtime: 2, score: 1)))
+
+            // Zero debounce applies immediately.
+            var immediateURLs: [URL?] = []
+            let immediateWin = await render(
+                SearchPreviewPane(
+                    selected: [rowA], onOpen: {}, onReveal: {}, onCopyPath: {},
+                    previewDebounce: .zero, onPreviewURLChange: { immediateURLs.append($0) }),
+                size: NSSize(width: 300, height: 420))
+            defer { immediateWin.close() }
+            #expect(await eventually { immediateURLs == [URL(fileURLWithPath: rowA.path)] })
+
+            // Rapid selection switch within debounce window skips intermediate URL and settles on final URL.
+            final class PaneHost: ObservableObject {
+                @Published var selected: [SearchWindowRow]
+                init(_ selected: [SearchWindowRow]) { self.selected = selected }
+            }
+            struct Harness: View {
+                @ObservedObject var host: PaneHost
+                let onURL: @MainActor (URL?) -> Void
+                var body: some View {
+                    SearchPreviewPane(
+                        selected: host.selected, onOpen: {}, onReveal: {}, onCopyPath: {},
+                        previewDebounce: .milliseconds(80), onPreviewURLChange: onURL)
+                }
+            }
+            let host = PaneHost([rowA])
+            var debouncedURLs: [URL?] = []
+            let debouncedWin = await render(
+                Harness(host: host, onURL: { debouncedURLs.append($0) }),
+                size: NSSize(width: 300, height: 420), settle: .milliseconds(15))
+            defer { debouncedWin.close() }
+            host.selected = [rowB]
+            #expect(await eventually { debouncedURLs == [URL(fileURLWithPath: rowB.path)] })
+        }
+
+        @Test func copyPathsShortcutCopySearchLinkAndPanelHandoffParity() async throws {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let fileA = env.file("invoice.pdf", "pdf")
+            env.daemon.onSearch = { _ in SearchReply(tookUs: 20, hits: [Wire.hit(fileA)]) }
+            let model = env.app.makeSearchWindowModel()
+            model.query = "invoice"
+            model.mode = .content
+            await model.refresh()
+
+            let view = SearchWindowView(
+                model: model, savedStore: env.app.savedSearches, selection: [fileA], app: env.app
+            )
+            let w = await render(view.environmentObject(env.app), size: NSSize(width: 1000, height: 600))
+            defer { w.close() }
+
+            // Toolbar Copy Search Link copies SearchURL(..., interface: .window).
+            let copyLinkBtn = try #require(await axWait(id: "searchWindowCopyLink", in: w))
+            copyLinkBtn.press()
+            let expectedLink = SearchURL(query: "invoice", mode: .content, interface: .window).url.absoluteString
+            #expect(env.pasteboard.string(forType: .string) == expectedLink)
+
+            // Toolbar Open Launcher Panel hands off SearchURL(..., interface: .panel) when query/mode is non-default.
+            let openPanelBtn = try #require(await axWait(id: "searchWindowOpenPanel", in: w))
+            openPanelBtn.press()
+            #expect(env.panel.openedSearches.last == SearchURL(query: "invoice", mode: .content, interface: .panel))
+
+            // Empty query + .names mode opens panel cleanly without SearchURL override.
+            let countBefore = env.panel.openedSearches.count
+            model.query = ""
+            model.mode = .names
+            view.openLauncherPanel()
+            #expect(env.panel.openedSearches.count == countBefore)
+            #expect(env.panel.shows >= 2)
+        }
+
+        @Test func sidebarSavedSearchRenameUpdatesStoreAndNotifiesWindows() async throws {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let saved = SavedSearch(name: "Original Name", query: "notes")
+            _ = env.app.savedSearches.add(saved)
+
+            let view1 = SearchWindowView(model: env.app.makeSearchWindowModel(), savedStore: env.app.savedSearches, app: env.app)
+            let view2 = SearchWindowView(model: env.app.makeSearchWindowModel(), savedStore: env.app.savedSearches, app: env.app)
+            let w1 = await render(view1.environmentObject(env.app), size: NSSize(width: 900, height: 500))
+            let w2 = await render(view2.environmentObject(env.app), size: NSSize(width: 900, height: 500))
+            defer {
+                w1.close()
+                w2.close()
+            }
+
+            #expect(await axWait("Original Name", in: w1) != nil)
+            #expect(await axWait("Original Name", in: w2) != nil)
+
+            let genBefore = env.app.savedSearchesGeneration
+            view1.renameSavedSearch(id: saved.id, to: "   ")
+            #expect(env.app.savedSearchesGeneration == genBefore)
+            #expect(env.app.savedSearches.load().first?.name == "Original Name")
+
+            view1.renameSavedSearch(id: saved.id, to: "Renamed Filter")
+            #expect(env.app.savedSearchesGeneration == genBefore + 1)
+            #expect(env.app.savedSearches.load().first?.name == "Renamed Filter")
+            #expect(await axWait("Renamed Filter", in: w2) != nil)
+
+            // beginRenamingSavedSearch / commitRenameSavedSearch flow:
+            let updatedSaved = try #require(env.app.savedSearches.load().first)
+            view1.beginRenamingSavedSearch(updatedSaved)
+            #expect(view1.viewState.renamingSavedID == updatedSaved.id)
+            view1.viewState.renameInput = "Final Filter"
+            view1.commitRenameSavedSearch()
+            #expect(view1.viewState.renamingSavedID == nil)
+            #expect(env.app.savedSearches.load().first?.name == "Final Filter")
+        }
+
+        @Test func searchWindowViewActionMethodsAndContextMenuOnTrash() async throws {
+            let env = TestEnv()
+            defer {
+                QuickLookSource.shared.close()
+                env.tearDown()
+            }
+            let fileA = env.file("a.swift", "let a = 1")
+            let fileB = env.file("b.swift", "let b = 2")
+            let fileC = env.file("c.swift", "let c = 3")
+            env.daemon.onSearch = { _ in SearchReply(tookUs: 25, hits: [Wire.hit(fileA), Wire.hit(fileB)]) }
+            let model = env.app.makeSearchWindowModel()
+            model.query = "swift"
+            await model.refresh()
+
+            let view = SearchWindowView(
+                model: model,
+                savedStore: env.app.savedSearches,
+                selection: [fileA, fileB],
+                pickFolderOverride: { env.dir.path },
+                app: env.app
+            )
+            let renderedWin = await render(view.environmentObject(env.app), size: NSSize(width: 960, height: 540))
+            defer { renderedWin.close() }
+
+            // Action methods on SearchWindowView:
+            view.openSelected()
+            view.openExplicitly()
+            #expect(env.workspace.opened.count >= 2)
+            view.revealSelected()
+            #expect(env.workspace.revealed.last == [URL(fileURLWithPath: fileA), URL(fileURLWithPath: fileB)])
+            view.copySelectedPaths()
+            #expect(env.pasteboard.string(forType: .string) == "\(fileA)\n\(fileB)")
+            view.copySelectedFiles()
+            #expect(
+                (env.pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])
+                    == [URL(fileURLWithPath: fileA), URL(fileURLWithPath: fileB)])
+
+            view.showQuickLook()
+            #expect(QuickLookSource.shared.item == URL(fileURLWithPath: fileA))
+            QuickLookSource.shared.previewingForTesting = true
+            view.toggleQuickLook()
+            #expect(!QuickLookSource.shared.isPreviewing)
+
+            // Popover save/extension/folder actions + guards:
+            view.saveCurrentSearch()  // popover closed: no-op
+            #expect(env.app.savedSearches.load().isEmpty)
+            view.viewState.showSavePopover = true
+            view.viewState.saveName = "   "
+            view.saveCurrentSearch()  // blank name: no-op
+            #expect(env.app.savedSearches.load().isEmpty)
+            view.viewState.saveName = "Swift Files"
+            view.saveCurrentSearch()
+            #expect(!view.viewState.showSavePopover)
+            #expect(env.app.savedSearches.load().map(\.name) == ["Swift Files"])
+
+            view.applyExtensionInput()  // popover closed: no-op
+            #expect(model.chips.isEmpty)
+            view.viewState.showExtensionPopover = true
+            view.viewState.extensionInput = "swift"
+            view.applyExtensionInput()
+            #expect(!view.viewState.showExtensionPopover)
+            #expect(model.chips.contains { $0.id == "ext:swift" })
+
+            view.chooseFolder()
+            #expect(model.chips.contains { $0.kind == .folder && $0.value == env.dir.path })
+
+            // Pre-FSEvents trashRows: daemon still returns fileA on refresh, but fileInfo == nil strips it & prunes selection.
+            let rowA = SearchWindowRow(item: .file(Wire.hit(fileA)))
+            env.workspace.missing.insert(fileA)
+            await view.trashRows([rowA])
+            #expect(env.workspace.trashed == [URL(fileURLWithPath: fileA)])
+            #expect(!model.rows.contains { $0.path == fileA })
+
+            // Rendered helper builders: chipMenuButton, savedSearchContextMenu, renameSavedSearchPopover,
+            // tableContextMenu, and handlePrimaryAction.
+            let swiftChip = try #require(SearchFilterChip.extensionChip("swift"))
+            let subBuildersWin = await render(
+                VStack {
+                    view.chipMenuButton(swiftChip)
+                    view.savedSearchContextMenu(for: SavedSearch(name: "SavedOne", query: "q"))
+                    view.renameSavedSearchPopover
+                    view.tableContextMenu(for: [])
+                    view.tableContextMenu(for: [fileB])
+                }, size: NSSize(width: 260, height: 320))
+            defer { subBuildersWin.close() }
+            try #require(await axWait("ext:swift", in: subBuildersWin)).press()
+            #expect(!model.chips.contains { $0.id == "ext:swift" })
+            try #require(await axWait("Rename…", in: subBuildersWin)).press()
+            #expect(view.viewState.renamingSavedID != nil)
+            try #require(await axWait("Delete", in: subBuildersWin)).press()
+
+            view.handlePrimaryAction(ids: [])
+            let openedBeforePrimary = env.workspace.opened.count
+            view.handlePrimaryAction(ids: [fileB])
+            #expect(env.workspace.opened.count == openedBeforePrimary + 1)
+
+            // trashSelected fires async trashRows for remaining selection (fileB).
+            view.trashSelected()
+            #expect(await eventually { env.workspace.trashed.contains(URL(fileURLWithPath: fileB)) })
+
+            // Rendered toolbar Save and Extension buttons open their popovers.
+            try #require(await axWait(id: "searchWindowSaveButton", in: renderedWin)).press()
+            #expect(await eventually { view.viewState.showSavePopover })
+            try #require(await axWait(id: "searchWindowExtensionButton", in: renderedWin)).press()
+            #expect(await eventually { view.viewState.showExtensionPopover })
+
+            // showWindowError superseding clear task:
+            env.app.actionErrorDuration = .milliseconds(40)
+            view.showWindowError("First")
+            try? await Task.sleep(for: .milliseconds(25))
+            view.showWindowError("Second")
+            try? await Task.sleep(for: .milliseconds(25))
+            // First task would have fired at 40ms, but was cancelled by Second; Second clears at ~65ms.
+            #expect(view.currentWindowError == "Second")
+            #expect(await eventually { view.currentWindowError == nil })
+
+            // SearchWindowContextMenu onTrash: wiring overrides default trashSelected.
+            var customTrashes = 0
+            let menuView = await render(
+                VStack {
+                    SearchWindowContextMenu(
+                        rows: [SearchWindowRow(item: .file(Wire.hit(fileC)))],
+                        app: env.app,
+                        onError: { _ in },
+                        onTrash: { customTrashes += 1 }
+                    )
+                }, size: NSSize(width: 220, height: 280))
+            defer { menuView.close() }
+            try #require(await axWait("Move to Trash", in: menuView)).press()
+            #expect(await eventually { customTrashes == 1 })
+            #expect(!env.workspace.trashed.contains(URL(fileURLWithPath: fileC)))
+        }
+
+        @Test func searchWindowManagerMRUQuickLookCloseTitleChangeAndPosition() async throws {
+            let env = TestEnv()
+            defer {
+                QuickLookSource.shared.close()
+                env.tearDown()
+            }
+            _ = env.app.savedSearches.add(SavedSearch(name: "TitleQuery", query: "updated"))
+            let mgr = SearchWindowManager()
+            defer { mgr.closeAll() }
+
+            let id1 = mgr.openWindow(app: env.app, initialQuery: "", inert: true)
+            let id2 = mgr.openWindow(app: env.app, initialQuery: "second", inert: true)
+            let win1 = try #require(mgr.windows[id1])
+
+            // didBecomeKeyNotification updates MRU order for activateOrOpen.
+            #expect(mgr.activateOrOpen(app: env.app, inert: true) == id2)
+            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: win1)
+            #expect(mgr.activateOrOpen(app: env.app, inert: true) == id1)
+
+            // onTitleChange updates window.title.
+            #expect(win1.title == "FSearch")
+            try #require(await axWait("TitleQuery", in: win1)).press()
+            #expect(await eventually { win1.title == "FSearch — updated" })
+
+            // Closing a window that owns QuickLookSource.shared closes Quick Look.
+            if let qlPanel = QLPreviewPanel.shared() {
+                QuickLookSource.shared.attach(qlPanel, owner: win1)
+                QuickLookSource.shared.previewingForTesting = true
+                #expect(QuickLookSource.shared.isOwned(by: win1))
+                mgr.closeWindow(id: id1)
+                #expect(!QuickLookSource.shared.isPreviewing)
+            }
+
+            // position(_:inert: false) centers first window and cascades second window using HostSafeWindow.
+            let posMgr = SearchWindowManager()
+            defer { posMgr.closeAll() }
+            let h1 = HostSafeWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                styleMask: [.titled], backing: .buffered, defer: false)
+            let h2 = HostSafeWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                styleMask: [.titled], backing: .buffered, defer: false)
+            posMgr.position(h1, inert: false)
+            _ = posMgr.openWindow(app: env.app, inert: true)
+            posMgr.position(h2, inert: false)
+            #expect(h1.frame.origin != h2.frame.origin)
         }
     }
 }

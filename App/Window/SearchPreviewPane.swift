@@ -13,6 +13,42 @@ struct SearchPreviewPane: View {
     let onOpen: () -> Void
     let onReveal: () -> Void
     let onCopyPath: () -> Void
+    @State private var debouncedURL: URL?
+
+    #if DEBUG
+        private let previewDebounce: Duration
+        private let onPreviewURLChange: (@MainActor (URL?) -> Void)?
+
+        init(
+            selected: [SearchWindowRow],
+            onOpen: @escaping () -> Void,
+            onReveal: @escaping () -> Void,
+            onCopyPath: @escaping () -> Void,
+            previewDebounce: Duration = .milliseconds(100),
+            onPreviewURLChange: (@MainActor (URL?) -> Void)? = nil
+        ) {
+            self.selected = selected
+            self.onOpen = onOpen
+            self.onReveal = onReveal
+            self.onCopyPath = onCopyPath
+            self.previewDebounce = previewDebounce
+            self.onPreviewURLChange = onPreviewURLChange
+        }
+    #else
+        private let previewDebounce: Duration = .milliseconds(100)
+
+        init(
+            selected: [SearchWindowRow],
+            onOpen: @escaping () -> Void,
+            onReveal: @escaping () -> Void,
+            onCopyPath: @escaping () -> Void
+        ) {
+            self.selected = selected
+            self.onOpen = onOpen
+            self.onReveal = onReveal
+            self.onCopyPath = onCopyPath
+        }
+    #endif
 
     private var a11y: AccessibilityStyle {
         AccessibilityStyle.resolved(override: styleOverride, reduceTransparency: reduceTransparency, contrast: colorSchemeContrast)
@@ -88,13 +124,36 @@ struct SearchPreviewPane: View {
                 }
             }
 
-            QuickLookPreviewRepresentable(url: FileActions.url(row.path))
-                .frame(maxWidth: .infinity, minHeight: 88, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.primary.opacity(a11y.increasedContrast ? a11y.surfaceStrokeOpacity : 0.16))
-                )
+            Group {
+                if let debouncedURL {
+                    QuickLookPreviewRepresentable(url: debouncedURL)
+                        .accessibilityIdentifier("searchWindowQuickLookPreview")
+                        .accessibilityValue(debouncedURL.path)
+                } else {
+                    Color.clear
+                        .accessibilityIdentifier("searchWindowQuickLookPending")
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 88, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(Color.primary.opacity(a11y.increasedContrast ? a11y.surfaceStrokeOpacity : 0.16))
+            )
+            .task(id: row.path) {
+                let target = FileActions.url(row.path)
+                if debouncedURL != target, previewDebounce > .zero {
+                    try? await Task.sleep(for: previewDebounce)
+                    if Task.isCancelled { return }
+                }
+                debouncedURL = target
+                #if DEBUG
+                    onPreviewURLChange?(target)
+                #endif
+            }
+            .onDisappear {
+                debouncedURL = nil
+            }
 
             Divider()
 

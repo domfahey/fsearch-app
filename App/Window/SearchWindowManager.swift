@@ -97,7 +97,7 @@ final class SearchWindowManager {
             forName: NSWindow.willCloseNotification, object: window, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.removeWindow(id: id, deferContentClear: true)
+                self?.removeWindow(id: id)
             }
         }
         let keyToken = NotificationCenter.default.addObserver(
@@ -173,7 +173,7 @@ final class SearchWindowManager {
     func closeWindow(id: UUID) {
         let win = windows[id]
         win?.close()
-        removeWindow(id: id, deferContentClear: false)
+        removeWindow(id: id)
         win?.contentView = nil
     }
 
@@ -190,7 +190,7 @@ final class SearchWindowManager {
         windowOrder.append(id)
     }
 
-    private func removeWindow(id: UUID, deferContentClear: Bool) {
+    private func removeWindow(id: UUID) {
         let win = windows.removeValue(forKey: id)
         windowOrder.removeAll { $0 == id }
         if let tokens = observers.removeValue(forKey: id) {
@@ -206,13 +206,9 @@ final class SearchWindowManager {
                 browser.keyBridge?.clear()
                 browser.keyBridge = nil
             }
-            // Release NSHostingView, SearchWindowView, SearchWindowModel, and its dedicated daemon sockets.
-            // Defer when triggered by willCloseNotification so AppKit finishes NSWindow.close() first.
-            if deferContentClear {
-                DispatchQueue.main.async { win.contentView = nil }
-            } else {
-                win.contentView = nil
-            }
+            // Release NSHostingView, SearchWindowView, SearchWindowModel, and its dedicated daemon sockets
+            // after AppKit finishes NSWindow.close().
+            DispatchQueue.main.async { win.contentView = nil }
         }
     }
 }

@@ -273,6 +273,18 @@ enum FileActions {
         QuickLookSource.shared.toggle(url(path))
         return true
     }
+
+    /// Context-menu Quick Look: opens the preview if closed, or switches an already-open preview to `path` without closing it.
+    @discardableResult
+    static func showQuickLook(_ path: String, onError: @MainActor (String) -> Void = { _ in }) -> Bool {
+        guard exists(path, onError) else { return false }
+        if QuickLookSource.shared.isPreviewing {
+            QuickLookSource.shared.follow(url(path), previewing: true)
+        } else {
+            QuickLookSource.shared.toggle(url(path))
+        }
+        return true
+    }
 }
 
 /// Feeds the shared Quick Look panel. The launcher panel takes control of it
