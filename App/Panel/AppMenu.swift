@@ -138,10 +138,4 @@ enum AppMenuActions {
     static func version(info: [String: Any]?) -> (version: String, build: String) {
         (info?["CFBundleShortVersionString"] as? String ?? "unknown", info?["CFBundleVersion"] as? String ?? "")
     }
-
-    /// The menu's header: "FSearch v0.1.0 (42)".
-    static func header() -> String {
-        let v = version()
-        return PanelMenuModel.header(version: v.version, build: v.build)
-    }
 }

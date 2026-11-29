@@ -425,8 +425,8 @@ extension AppTests {
         // MARK: item 15, a helper left running across an app update
 
         @Test func anUpdatedHelperOfOursIsRestartedOnce() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("1:10:5", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             let d = StubDaemon()
@@ -442,8 +442,8 @@ extension AppTests {
         }
 
         @Test func anUnresponsiveOwnedHelperIsStillReplacedAfterAnUpdate() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("old", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             let d = StubDaemon()
@@ -460,8 +460,8 @@ extension AppTests {
         }
 
         @Test func failedHelperUpdateKeepsTheOldIdentityAndRetries() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("old", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             h.registerError = TestError("still old")
@@ -477,8 +477,8 @@ extension AppTests {
         }
 
         @Test func failedUnregisterDoesNotRecordTheNewHelperIdentity() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("old", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             h.onUnregister = { throw TestError("old helper still running") }
@@ -491,8 +491,8 @@ extension AppTests {
         }
 
         @Test func anOldHelperThatNeverStopsIsNotRecordedAsUpdated() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("old", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             let m = manager(h, holder: { .ours }, defaults: defaults, identity: { "new" })
@@ -509,8 +509,8 @@ extension AppTests {
         }
 
         @Test func aFailedUpdateRestartDoesNotStoreTheNewIdentity() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("1:10:5", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             h.registerError = TestError("failed")
@@ -523,8 +523,8 @@ extension AppTests {
         }
 
         @Test func anUpdateNeverRestartsSomeoneElsesDaemon() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             defaults.set("1", forKey: DaemonManager.helperIdentityKey)
             let h = FakeHelper(.enabled)
             let m = manager(h, holder: { .other }, defaults: defaults, identity: { "2" })
@@ -534,8 +534,8 @@ extension AppTests {
         }
 
         @Test func aFreshlyRegisteredHelperIsOnlyRecorded() async {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             let h = FakeHelper(.notRegistered)
             let d = StubDaemon()
             d.onPing = { _ in false }

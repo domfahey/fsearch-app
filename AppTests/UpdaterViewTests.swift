@@ -75,10 +75,10 @@ extension AppTests {
 
         /// Starting installs the controller once and resumes a persisted reminder in the background.
         @Test func startInstallsControllerOnceAndResumesReminder() {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
             defer {
                 Updater.setController(nil)
-                _ = TestEnv.emptySuite(TestEnv.unitSuite)
+                cleanDefaults()
             }
             let model = UpdateReminderModel(defaults: defaults)
             model.update { $0.willShow(bySparkle: false, userInitiated: false) }
@@ -196,10 +196,11 @@ extension AppTests {
             let d = StubDaemon()
             d.onStatus = { _ in Wire.status(fullDiskAccess: false) }
             d.onPing = { _ in false }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             let m = DaemonManager(
                 client: d, service: h, cliAgentInstalled: { false }, clock: FakeClock().clock, socketHolder: { .ours },
-                defaults: TestEnv.emptySuite(TestEnv.unitSuite), helperIdentity: { nil }, fullDiskAccessGranted: { false })
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+                defaults: defaults, helperIdentity: { nil }, fullDiskAccessGranted: { false })
             await m.refresh()
             m.armFullDiskAccessRestart()
             let center = NotificationCenter()

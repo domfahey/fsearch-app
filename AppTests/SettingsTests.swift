@@ -324,6 +324,21 @@ extension AppTests {
             #expect(r.failures.count == 1 && r.kept.count == 1)
         }
 
+        @Test func loginItemUnregisterFailureIsRecordedInReport() async {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let helper = FakeHelper(.enabled)
+            let login = FakeLoginItem(.enabled)
+            login.unregisterError = TestError("denied")
+            let u = make(env, helper: helper, login: login)
+            await u.run(ownership: .ours)
+            #expect(login.unregistered == 1)
+            #expect(env.workspace.trashed == [data, logs])
+            guard case let .done(r) = u.phase else { Issue.record("not done"); return }
+            #expect(r.failures.count == 1 && r.failures[0].contains("denied"))
+            #expect(!r.removed.contains("Open FSearch at login"))
+        }
+
         @Test func trashFailureAndMissingFolders() async {
             let env = TestEnv()
             defer { env.tearDown() }

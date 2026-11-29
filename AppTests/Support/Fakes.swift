@@ -400,6 +400,19 @@ final class TestEnv {
         return d
     }
 
+    /// Creates an isolated temp-backed defaults suite and a `tearDown` closure that empties it and deletes its plist.
+    nonisolated static func makeSuite() -> (defaults: UserDefaults, tearDown: () -> Void) {
+        let name = unitSuite
+        let defaults = emptySuite(name)
+        return (
+            defaults,
+            {
+                _ = emptySuite(name)
+                deletePlist(name)
+            }
+        )
+    }
+
     nonisolated static func deletePlist(_ name: String) {
         let path =
             name.hasPrefix("/")

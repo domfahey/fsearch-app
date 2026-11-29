@@ -294,5 +294,104 @@ extension AppTests {
             await env.app.search.refresh()
             #expect(status.restartBudget.used == 0)
         }
+
+        @Test func shouldRefreshOnPresentAvoidsDuplicateOnlyWhenReusingViewWithChangedQuery() {
+            // !reusingView (first mount or different app): always refreshes on present.
+            #expect(PanelController.shouldRefreshOnPresent(reusingView: false, previousQuery: "", nextQuery: ""))
+            #expect(PanelController.shouldRefreshOnPresent(reusingView: false, previousQuery: "", nextQuery: "needle"))
+            #expect(PanelController.shouldRefreshOnPresent(reusingView: false, previousQuery: "old", nextQuery: "new"))
+            // Reusing view with same query: .onChange(of: model.query) won't fire, so present must refresh.
+            #expect(PanelController.shouldRefreshOnPresent(reusingView: true, previousQuery: "needle", nextQuery: "needle"))
+            // Reusing view with changed query: .onChange(of: model.query) will fire, so present skips duplicate refresh.
+            #expect(!PanelController.shouldRefreshOnPresent(reusingView: true, previousQuery: "", nextQuery: "needle"))
+            #expect(!PanelController.shouldRefreshOnPresent(reusingView: true, previousQuery: "old", nextQuery: "new"))
+        }
+
+        @Test func runSearchWindowPreservesQueryAndMode() {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let saved = SearchWindowManager.openWithMode
+            var calls: [(query: String, mode: SearchMode)] = []
+            SearchWindowManager.openWithMode = { _, query, mode in calls.append((query, mode)) }
+            defer { SearchWindowManager.openWithMode = saved }
+
+            let pc = PanelController()
+            pc.show(app: env.app)
+            defer { pc.hide(returnFocus: false) }
+            env.app.search.query = "needle"
+            env.app.search.mode = .content
+            pc.run(.searchWindow)
+
+            #expect(calls.count == 1)
+            #expect(calls.first?.query == "needle")
+            #expect(calls.first?.mode == .content)
+            #expect(!pc.isVisible)
+        }
+
+        @Test func searchViewHandlePrecedence() {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let recent = env.file("recent.txt")
+            env.app.openedRecent(recent)
+
+            let held = HeldKeyBox()
+            let t0 = ContinuousClock.now
+            var now = t0
+            held.uptime = { now }
+            let menu = AppMenuState(held: held)
+            let viewState = PanelViewState()
+            var effects: [(PanelEffect, [String])] = []
+            var commands: [AppCommand] = []
+            let view = SearchView(
+                model: env.app.search, viewState: viewState, held: held, keys: PanelKeyFeed(),
+                geometry: PanelGeometry(), menu: menu, isVisible: { true },
+                onEffect: { e, items in effects.append((e, items.map(\.path))) },
+                onSelect: { _ in },
+                onCommand: { commands.append($0) },
+                app: env.app
+            )
+
+            // 1. FSearch menu takes precedence: ⌘/ opens it, typing goes to filter (.ignored), ↵ runs menu action.
+            #expect(view.handle(PanelInput.Press(key: "/", characters: "/", command: true)) == .handled)
+            #expect(menu.isOpen)
+            #expect(view.handle(PanelInput.Press(key: "g", characters: "g")) == .ignored)
+            menu.model.filter = "github"
+            #expect(view.handle(PanelInput.Press(key: .return)) == .handled)
+            #expect(!menu.isOpen)
+            #expect(env.workspace.opened.last?.absoluteString == "https://github.com/domfahey/fsearch-app")
+            #expect(effects.isEmpty)
+
+            // 2. PanelInput.key & swallows when menu is closed.
+            #expect(view.handle(PanelInput.Press(key: "a", characters: "a")) == .ignored)
+            #expect(view.handle(PanelInput.Press(key: .return, option: true)) == .handled)
+            #expect(view.handle(PanelInput.Press(key: .return, isRepeat: true)) == .handled)
+            #expect(effects.isEmpty && held.key.held == nil)
+
+            // 3. ExternalOpenGuard blocks activation keys during the guard window, while allowing navigation.
+            held.external.arm(at: t0)
+            now = t0.advanced(by: .milliseconds(100))
+            #expect(view.handle(PanelInput.Press(key: .return)) == .handled)
+            #expect(effects.isEmpty && held.key.held == nil)
+            #expect(view.handle(PanelInput.Press(key: .downArrow)) == .handled)
+            #expect(viewState.state.selection == 0)  // 1 recent row -> clamped to 0, didn't activate
+            #expect(effects.allSatisfy { $0.0 == .none })
+            effects.removeAll()
+
+            // 4. After the guard window expires, PanelInput.gate holds when results aren't current, and acts when current.
+            now = t0.advanced(by: ExternalOpenGuard.window)
+            env.app.search.query = "pending"
+            #expect(view.handle(PanelInput.Press(key: .return)) == .handled)
+            #expect(held.key.held == .enter)
+            #expect(effects.isEmpty)
+
+            held.key.cancel()
+            env.app.search.query = ""
+            #expect(view.handle(PanelInput.Press(key: .return)) == .handled)
+            #expect(held.key.held == nil)
+            #expect(effects.count == 1)
+            #expect(effects.first?.0 == .open(0))
+            #expect(effects.first?.1 == [recent])
+            #expect(commands.isEmpty)
+        }
     }
 }

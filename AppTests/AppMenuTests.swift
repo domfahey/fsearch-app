@@ -180,7 +180,6 @@ extension AppTests {
         @Test func versionHeaderReadsTheBundle() {
             let version = AppMenuActions.version().version
             #expect(!version.isEmpty)
-            #expect(AppMenuActions.header().hasPrefix("FSearch v\(version)"))
             let missing = AppMenuActions.version(info: nil)
             #expect(missing.version == "unknown" && missing.build == "")
             let custom = AppMenuActions.version(info: ["CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "42"])

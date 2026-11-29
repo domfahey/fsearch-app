@@ -178,8 +178,8 @@ extension AppTests {
         // MARK: item 22
 
         @Test func theUpdateReminderSurvivesARelaunch() {
-            let defaults = TestEnv.emptySuite(TestEnv.unitSuite)
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             let before = UpdateReminderModel(defaults: defaults)
             before.update { $0.willShow(bySparkle: false, userInitiated: false) }
             #expect(defaults.bool(forKey: UpdateReminderModel.persistKey))

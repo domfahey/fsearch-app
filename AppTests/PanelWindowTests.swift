@@ -316,6 +316,47 @@ extension AppTests {
                 activate: { activated.append($0) }, hideApp: { hid += 1 })
             #expect(hid == 1)
         }
+
+        @Test func reopeningReusedPanelWithChangedQueryRefreshesOnce() async {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            env.daemon.onSearch = { q in SearchReply(tookUs: 1, hits: [Wire.hit("/p/\(q).txt")]) }
+
+            let pc = PanelController()
+            defer { pc.hide(returnFocus: false) }
+            pc.show(app: env.app)
+            let firstContentView = pc.panel?.contentView
+            #expect(firstContentView != nil)
+            // Let the initial empty-query present settle.
+            try? await Task.sleep(for: .milliseconds(60))
+            #expect(env.daemon.searches.isEmpty)
+
+            // Reopen the mounted/reused panel with a changed query via show(app:search:):
+            // .onChange(of: model.query) fires once; present() must not trigger a second overlapping refresh.
+            pc.show(app: env.app, search: SearchURL(query: "needle", mode: .names))
+            #expect(pc.panel?.contentView === firstContentView)
+            #expect(await eventually { env.daemon.searches == ["needle"] })
+            try? await Task.sleep(for: .milliseconds(80))
+            #expect(env.daemon.searches == ["needle"], "expected 1 search, got \(env.daemon.searches)")
+
+            // Reopening with the SAME query (after hide within resume window) must still refresh once.
+            pc.hide(returnFocus: false)
+            pc.show(app: env.app)
+            #expect(await eventually { env.daemon.searches == ["needle", "needle"] })
+            try? await Task.sleep(for: .milliseconds(80))
+            #expect(env.daemon.searches == ["needle", "needle"])
+
+            // Switching to a different app (not reusing view) with a pre-set query refreshes once.
+            let env2 = TestEnv()
+            defer { env2.tearDown() }
+            env2.daemon.onSearch = { q in SearchReply(tookUs: 1, hits: [Wire.hit("/p/\(q).txt")]) }
+            pc.hide(returnFocus: false)
+            pc.show(app: env2.app, search: SearchURL(query: "other", mode: .names))
+            #expect(pc.panel?.contentView !== firstContentView)
+            #expect(await eventually { env2.daemon.searches == ["other"] })
+            try? await Task.sleep(for: .milliseconds(80))
+            #expect(env2.daemon.searches == ["other"])
+        }
     }
 }
 

@@ -136,10 +136,11 @@ extension AppTests {
         }
 
         @Test func defaultPanelHostIsTheLauncher() {
-            defer { _ = TestEnv.emptySuite(TestEnv.unitSuite) }
+            let (defaults, cleanDefaults) = TestEnv.makeSuite()
+            defer { cleanDefaults() }
             let app = AppState(
                 options: LaunchOptions(socketPath: "/nowhere.sock", testMode: true, unitTestHost: false, showPanel: false),
-                defaults: TestEnv.emptySuite(TestEnv.unitSuite), helper: nil,
+                defaults: defaults, helper: nil,
                 names: StubDaemon(), content: StubDaemon(), control: StubDaemon())
             #expect(app.panel === PanelController.shared)
         }

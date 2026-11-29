@@ -153,8 +153,10 @@ EXCLUDE = {
         "SystemWorkspace.trash(_:)",
     ],
     "Updater.swift": [                                            # Sparkle
-        # The rest of the update items are tested with an unstarted controller.
-        "static Updater.start()", "closure #1 in CheckForUpdatesButton.body.getter",
+        # Live Sparkle delegate/check pass-through closures never run in test mode.
+        "closure #1 in variable initialization expression of static Updater.checkForUpdates",
+        "closure #1 in static Updater.start()",
+        "closure #2 in static Updater.start()",
     ],
     "Seams.swift": [                                              # NSApp.activate
         "closure #1 in default argument 1 of static AppActivation.live(inert:activate:)",

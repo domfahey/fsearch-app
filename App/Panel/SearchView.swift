@@ -120,6 +120,7 @@ struct SearchView: View {
     let isVisible: () -> Bool
     /// What ↵ does on the selected row, remembered per row.
     @State private var revealCache = RevealCache()
+    private let injectedApp: AppState?
     let onEffect: (PanelEffect, [ResultItem]) -> Void
     let onSelect: (Int) -> Void
     let onCommand: (AppCommand) -> Void
@@ -129,7 +130,8 @@ struct SearchView: View {
         menu: AppMenuState, isVisible: @escaping () -> Bool,
         focusCoordinator: PanelFocusCoordinator = PanelFocusCoordinator(),
         onEffect: @escaping (PanelEffect, [ResultItem]) -> Void, onSelect: @escaping (Int) -> Void,
-        onCommand: @escaping (AppCommand) -> Void
+        onCommand: @escaping (AppCommand) -> Void,
+        app: AppState? = nil
     ) {
         self.model = model
         self.viewState = viewState
@@ -139,6 +141,7 @@ struct SearchView: View {
         self.geometry = geometry
         self.menu = menu
         self.isVisible = isVisible
+        self.injectedApp = app
         self.onEffect = onEffect
         self.onSelect = onSelect
         self.onCommand = onCommand
@@ -149,12 +152,16 @@ struct SearchView: View {
         menu: AppMenuState, isVisible: @escaping () -> Bool,
         focusCoordinator: PanelFocusCoordinator = PanelFocusCoordinator(),
         onEffect: @escaping (PanelEffect, [ResultItem]) -> Void, onSelect: @escaping (Int) -> Void,
-        onCommand: @escaping (AppCommand) -> Void
+        onCommand: @escaping (AppCommand) -> Void,
+        app: AppState? = nil
     ) {
         self.init(
             model: model, viewState: PanelViewState(state: state), held: held, keys: keys, geometry: geometry, menu: menu,
-            isVisible: isVisible, focusCoordinator: focusCoordinator, onEffect: onEffect, onSelect: onSelect, onCommand: onCommand)
+            isVisible: isVisible, focusCoordinator: focusCoordinator, onEffect: onEffect, onSelect: onSelect, onCommand: onCommand,
+            app: app)
     }
+
+    private var resolvedApp: AppState { injectedApp ?? app }
 
     private var selection: Int { viewState.state.selection }
 
@@ -166,9 +173,11 @@ struct SearchView: View {
     /// The file rows: recents for an empty query, the search results otherwise.
     private var shown: [ResultItem] {
         // Reading the generation makes a trash or open re-read the recents.
-        _ = app.recentsGeneration
+        _ = resolvedApp.recentsGeneration
         return model.query.isEmpty && model.mode == .names
-            ? app.recents.entries.map { .file(Hit(path: $0.path, kind: $0.isDirectory ? "dir" : "file", size: 0, mtime: 0, score: 0)) }
+            ? resolvedApp.recents.entries.map {
+                .file(Hit(path: $0.path, kind: $0.isDirectory ? "dir" : "file", size: 0, mtime: 0, score: 0))
+            }
             : model.items
     }
 
@@ -451,9 +460,13 @@ struct SearchView: View {
 
     /// Routes a key press through ``PanelInput`` and ``PanelState/reduce(_:)``, then performs the effect.
     private func handle(_ press: KeyPress) -> KeyPress.Result {
-        let p = PanelInput.Press(press, event: NSApp.currentEvent)
+        handle(PanelInput.Press(press, event: NSApp.currentEvent))
+    }
+
+    /// Routes an input press through the FSearch menu, ``PanelInput``, external-open guard, and ``PanelState/reduce(_:)``.
+    func handle(_ p: PanelInput.Press) -> KeyPress.Result {
         // ⌘/, and every key while the FSearch menu is open, go to the menu.
-        if let r = menu.handle(p, run: { AppMenuActions.run($0, app: app) }) { return r }
+        if let r = menu.handle(p, run: { AppMenuActions.run($0, app: resolvedApp) }) { return r }
         guard let key = PanelInput.key(for: p, queryIsEmpty: model.query.isEmpty) else {
             return PanelInput.swallows(p) ? .handled : .ignored
         }
