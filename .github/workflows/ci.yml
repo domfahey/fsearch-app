@@ -204,22 +204,36 @@ jobs:
       # runner as the keys, so code from the build can still tamper with files or leave a
       # background process behind. Splitting build and sign into two jobs would remove that.
       - name: Check the environment before the keychain is unlocked
-        shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
+        shell: /usr/bin/python3 -I {0}
         run: |
-          bad=0
-          while IFS='=' read -r name _; do
-            case "$name" in
-              DYLD_*|LD_*|BASH_ENV|ENV|BASH_FUNC_*|CDPATH|GIT_EXEC_PATH|GIT_CONFIG*|SSH_ASKPASS|DEVELOPER_DIR|TOOLCHAINS)
-                echo "::error::$name is set; an earlier step altered the environment"; bad=1 ;;
-            esac
-          done < <(/usr/bin/env)
+          import fnmatch, os, sys
+          bad_patterns = (
+              "DYLD_*",
+              "LD_*",
+              "BASH_ENV",
+              "ENV",
+              "BASH_FUNC_*",
+              "CDPATH",
+              "GIT_EXEC_PATH",
+              "GIT_CONFIG*",
+              "SSH_ASKPASS",
+              "DEVELOPER_DIR",
+              "TOOLCHAINS",
+          )
+          bad = 0
+          for name in os.environ:
+              if any(fnmatch.fnmatchcase(name, p) for p in bad_patterns):
+                  print(f"::error::{name} is set; an earlier step altered the environment")
+                  bad = 1
           # The signing steps reset PATH to /usr/bin:/bin:/usr/sbin:/sbin, so the system
           # copies of their tools are what run. The runner's own PATH (Homebrew first) is
           # not checked: a Homebrew shasum there is never called.
-          for t in xcrun security ditto shasum codesign hdiutil base64; do
-            [ -x "/usr/bin/$t" ] || { echo "::error::/usr/bin/$t is missing"; bad=1; }
-          done
-          [ "$bad" -eq 0 ]
+          for t in ("xcrun", "security", "ditto", "shasum", "codesign", "hdiutil", "base64"):
+              p = f"/usr/bin/{t}"
+              if not (os.path.isfile(p) and os.access(p, os.X_OK)):
+                  print(f"::error::{p} is missing")
+                  bad = 1
+          sys.exit(bad)
       - name: Import signing certificate
         shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
         env:
@@ -269,6 +283,11 @@ jobs:
         run: |
           export PATH=/usr/bin:/bin:/usr/sbin:/sbin
           scripts/release.sh --sign "${GITHUB_REF_NAME#v}"
+      - name: Delete signing keychain
+        shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
+        run: |
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          /usr/bin/security delete-keychain "$KEYCHAIN" || true
       - name: Attest build provenance
         id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -281,16 +300,21 @@ jobs:
           subject-path: build/release/*.dmg
           sbom-path: build/sbom/fsearch-daemon-${{ github.ref_name }}.cdx.json
       - name: Draft GitHub release
+        shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
         env:
           GH_TOKEN: ${{ github.token }}
           ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
           SBOM_ATTESTATION_BUNDLE: ${{ steps.attest-sbom.outputs.bundle-path }}
         run: |
-          set -euo pipefail
-          DMG=$(ls build/release/*.dmg)
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin
+          set -u
+          shopt -s nullglob
+          dmgs=(build/release/*.dmg)
+          [ "${#dmgs[@]}" -eq 1 ] || { echo "::error::expected 1 DMG in build/release, found ${#dmgs[@]}"; exit 1; }
+          DMG="${dmgs[0]}"
           SBOM="build/sbom/fsearch-daemon-${GITHUB_REF_NAME}.cdx.json"
-          cp "$ATTESTATION_BUNDLE" "$DMG.intoto.jsonl"
-          cp "$SBOM_ATTESTATION_BUNDLE" "$SBOM.intoto.jsonl"
+          /bin/cp "$ATTESTATION_BUNDLE" "$DMG.intoto.jsonl"
+          /bin/cp "$SBOM_ATTESTATION_BUNDLE" "$SBOM.intoto.jsonl"
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "FSearch ${GITHUB_REF_NAME#v}" \
             --notes "Draft. Verify the download with the instructions in .github/SECURITY.md." \
             "$DMG" "$DMG.sha256" "$DMG.intoto.jsonl" "$SBOM" "$SBOM.intoto.jsonl"
