@@ -131,4 +131,74 @@ struct SearchURLTests {
         #expect(parse("fsearch://search?q=doc&ui=") == nil)
         #expect(SearchURL(query: "doc", interface: .window).url.absoluteString == "fsearch://search?q=doc&ui=window")
     }
+
+    @Test func fromSearchWindowEncodesNamesQueryAndChipsAndRoundTrips() {
+        let chip = SearchFilterChip(kind: .ext, value: "pdf")
+        let plain = SearchURL.fromSearchWindow(query: "invoice", mode: .names, chips: [chip])
+        #expect(plain == SearchURL(query: "ext:pdf invoice", mode: .names, interface: .window))
+        #expect(SearchURL.parse(plain.url) == plain)
+
+        let withOptions = SearchURL.fromSearchWindow(
+            query: "Invoice",
+            mode: .names,
+            options: SearchMatchOptions(matchCase: true),
+            chips: [SearchFilterChip(kind: .ext, value: "swift")]
+        )
+        #expect(withOptions == SearchURL(query: "ext:swift re:(?-i)Invoice", mode: .names, interface: .window))
+        #expect(SearchURL.parse(withOptions.url) == withOptions)
+
+        let inlineGrep = SearchURL.fromSearchWindow(
+            query: "grep:TODO",
+            mode: .names,
+            chips: [SearchFilterChip(kind: .ext, value: "swift")]
+        )
+        #expect(inlineGrep.mode == .names)
+        #expect(inlineGrep.interface == .window)
+        #expect(!inlineGrep.query.contains("limit:1000"))
+        #expect(QuerySplit.contentSearch(inlineGrep.query)?.pattern == "TODO")
+        #expect(QuerySplit.contentSearch(inlineGrep.query)?.q == "ext:swift")
+        #expect(SearchURL.parse(inlineGrep.url) == inlineGrep)
+    }
+
+    @Test func fromSearchWindowPreservesContentAndSymbolsWithoutInjectingLimit() {
+        let extChip = SearchFilterChip(kind: .ext, value: "swift")
+        let content = SearchURL.fromSearchWindow(query: "TODO", mode: .content, chips: [extChip])
+        #expect(content.mode == .content)
+        #expect(content.interface == .window)
+        #expect(!content.query.contains("limit:1000"))
+        #expect(QuerySplit.split(content.query) == (pattern: "TODO", filters: "ext:swift"))
+        #expect(SearchURL.parse(content.url) == content)
+
+        let typeChip = SearchFilterChip(kind: .type, value: "code")
+        let symbols = SearchURL.fromSearchWindow(query: "SearchModel limit:25", mode: .symbols, chips: [typeChip])
+        #expect(symbols.mode == .symbols)
+        #expect(symbols.interface == .window)
+        #expect(!symbols.query.contains("limit:1000"))
+        #expect(QuerySplit.split(symbols.query).pattern == "SearchModel")
+        #expect(QuerySplit.limit(symbols.query) == 25)
+        #expect(symbols.query.contains("type:code"))
+        #expect(SearchURL.parse(symbols.url) == symbols)
+    }
+
+    @Test func fromSearchWindowEncodesBlankQueryWithChipsOnly() {
+        let chips = [
+            SearchFilterChip(kind: .type, value: "code"),
+            SearchFilterChip(kind: .modified, value: "<7d"),
+        ]
+        let namesOnlyChips = SearchURL.fromSearchWindow(query: "   ", mode: .names, chips: chips)
+        #expect(namesOnlyChips == SearchURL(query: "type:code mtime:<7d", mode: .names, interface: .window))
+        #expect(SearchURL.parse(namesOnlyChips.url) == namesOnlyChips)
+
+        let contentOnlyChips = SearchURL.fromSearchWindow(query: "\n ", mode: .content, chips: chips)
+        #expect(contentOnlyChips == SearchURL(query: "type:code mtime:<7d", mode: .content, interface: .window))
+        #expect(SearchURL.parse(contentOnlyChips.url) == contentOnlyChips)
+    }
+
+    @Test func fromSearchWindowHandlesBlankQueryWithNoChips() {
+        for mode in SearchMode.allCases {
+            let empty = SearchURL.fromSearchWindow(query: "  \n ", mode: mode)
+            #expect(empty == SearchURL(query: "", mode: mode, interface: .window))
+            #expect(SearchURL.parse(empty.url) == empty)
+        }
+    }
 }

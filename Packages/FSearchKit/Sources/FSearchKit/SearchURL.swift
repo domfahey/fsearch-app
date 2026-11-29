@@ -32,6 +32,42 @@ public struct SearchURL: Equatable, Sendable {
         self.interface = interface
     }
 
+    /// Builds a `fsearch://search` URL targeting the Search Window (`ui=window`) from Search Window state.
+    ///
+    /// In ``SearchMode/names`` mode, non-inline queries are compiled through ``SearchWindowQuery/compile(rawQuery:mode:options:chips:defaultLimit:)``
+    /// so match toggles and filter chips are preserved in the URL. In ``SearchMode/content`` and ``SearchMode/symbols``
+    /// modes (as well as inline `grep:`/`content:`/`regex:`/`sym:`/`symbol:` queries), active chip tokens and the trimmed
+    /// query are combined without injecting an artificial `limit:1000` filter.
+    ///
+    /// - Parameters:
+    ///   - query: The search text from the window field.
+    ///   - mode: The active search mode.
+    ///   - options: Active match toggles (default none).
+    ///   - chips: Active filter chips (default empty).
+    /// - Returns: A sanitized ``SearchURL`` targeting ``SearchInterface/window``.
+    public static func fromSearchWindow(
+        query: String,
+        mode: SearchMode,
+        options: SearchMatchOptions = SearchMatchOptions(),
+        chips: [SearchFilterChip] = []
+    ) -> SearchURL {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chipTokens = chips.map(\.token)
+        if mode == .names {
+            switch SearchWindowQuery.compile(rawQuery: trimmed, mode: .names, options: options, chips: chips) {
+            case .empty:
+                return SearchURL(query: "", mode: .names, interface: .window)
+            case let .names(compiled, _, _):
+                return SearchURL(query: compiled, mode: .names, interface: .window)
+            case .grep:
+                // Preserve inline content syntax + chips without injecting compileGrep's limit:1000.
+                break
+            }
+        }
+        let combined = (chipTokens + [trimmed]).filter { !$0.isEmpty }.joined(separator: " ")
+        return SearchURL(query: combined, mode: mode, interface: .window)
+    }
+
     /// Parses a `fsearch://search` URL.
     ///
     /// Accepted forms:
