@@ -99,5 +99,50 @@ extension AppTests {
             #expect(InstallMover.originalURL(of: source) == source)
             #expect(InstallMover.symbol("fsearch_nonexistent_security_symbol", as: UnsafeRawPointer.self) == nil)
         }
+
+        /// A dangling symlink at `dest` is revealed in Finder and never deleted or overwritten.
+        @Test func aDanglingSymlinkIsRevealedNotDeletedOrOverwritten() throws {
+            defer { cleanUp() }
+            try makeDownload()
+            try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
+            let dest = apps.appendingPathComponent("FSearch.app")
+            try FileManager.default.createSymbolicLink(atPath: dest.path, withDestinationPath: "/nonexistent/target")
+            let ws = FakeWorkspace()
+            var launches = 0
+            InstallMover.moveToApplications(from: source, applications: apps, workspace: ws) { _ in launches += 1 }
+            var st = stat()
+            #expect(lstat(dest.path, &st) == 0, "dangling symlink must still exist")
+            #expect((st.st_mode & S_IFMT) == S_IFLNK)
+            #expect(launches == 0)
+            #expect(ws.revealed.map { $0.map(\.path) } == [[source.path, dest.path]])
+        }
+
+        /// If `dest` appears before the staged copy is moved into place (`fileWriteFileExists`),
+        /// the pre-existing `dest` bundle is untouched and Finder reveals `[source, dest]`.
+        @Test func aPreExistingDestinationOnFileWriteFileExistsIsNeverDeleted() throws {
+            defer { cleanUp() }
+            try makeDownload()
+            try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
+            let dest = apps.appendingPathComponent("FSearch.app")
+            let marker = dest.appendingPathComponent("Contents/Marker.txt")
+            let ws = FakeWorkspace()
+            var launches = 0
+            InstallMover.moveToApplications(
+                from: source, applications: apps, workspace: ws,
+                run: { _ in launches += 1 },
+                move: { staged, target in
+                    try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try "keep".write(to: marker, atomically: true, encoding: .utf8)
+                    try FileManager.default.moveItem(at: staged, to: target)
+                }
+            )
+            #expect(launches == 0)
+            #expect(FileManager.default.fileExists(atPath: marker.path))
+            #expect((try? String(contentsOf: marker, encoding: .utf8)) == "keep")
+            #expect(ws.revealed.map { $0.map(\.path) } == [[source.path, dest.path]])
+            let leftovers = try FileManager.default.contentsOfDirectory(atPath: apps.path)
+                .filter { $0.hasPrefix(".FSearch.app.staging-") }
+            #expect(leftovers.isEmpty)
+        }
     }
 }

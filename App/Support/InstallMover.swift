@@ -41,31 +41,42 @@ enum InstallMover {
     ///   - applications: The folder to copy into; tests use a temp folder.
     ///   - workspace: Reveals files in Finder.
     ///   - run: Starts the relaunch process.
+    ///   - move: Moves the staged bundle into place; tests can inject a race.
     static func moveToApplications(
         from bundle: URL, applications: URL = URL(fileURLWithPath: "/Applications"),
-        workspace: Workspace = SystemWorkspace(), run: (Process) throws -> Void = { try $0.run() }
+        workspace: Workspace = SystemWorkspace(),
+        run: (Process) throws -> Void = { try $0.run() },
+        move: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
     ) {
         let source = originalURL(of: bundle)
         let dest = applications.appendingPathComponent(source.lastPathComponent)
-        let fm = FileManager.default
-        guard !fm.fileExists(atPath: dest.path) else {
-            // Never overwrite: the user replaces an older copy in Finder.
+        var st = stat()
+        guard lstat(dest.path, &st) != 0 else {
+            // Never overwrite (including a dangling symlink): the user replaces an older copy in Finder.
             workspace.activateFileViewerSelecting([source, dest])
             return
         }
+        let fm = FileManager.default
+        let staged = applications.appendingPathComponent(".\(source.lastPathComponent).staging-\(UUID().uuidString)")
+        var movedToDest = false
         do {
-            try fm.copyItem(at: source, to: dest)
+            try fm.copyItem(at: source, to: staged)
             // Without this, macOS translocates the copy again on its first launch.
-            removeQuarantine(dest)
+            removeQuarantine(staged)
+            try move(staged, dest)
+            movedToDest = true
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/sh")
             p.arguments = relaunchArguments(app: dest, waitingFor: ProcessInfo.processInfo.processIdentifier)
             try run(p)
         } catch {
-            // `dest` did not exist before the copy: clean up any partial or unlaunched copy.
-            if fm.fileExists(atPath: dest.path) { try? fm.removeItem(at: dest) }
+            // Clean up our staging copy; only remove `dest` if we were the ones who moved it there.
+            try? fm.removeItem(at: staged)
+            if movedToDest { try? fm.removeItem(at: dest) }
             Log.daemon.error("move to Applications failed: \(error.localizedDescription, privacy: .private)")
-            workspace.activateFileViewerSelecting([source, applications])
+            let nsError = error as NSError
+            let alreadyExists = nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileWriteFileExistsError
+            workspace.activateFileViewerSelecting([source, alreadyExists ? dest : applications])
         }
     }
 
