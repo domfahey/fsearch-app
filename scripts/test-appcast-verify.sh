@@ -87,6 +87,39 @@ mkdir -p "$T/real_old"
 ln -s "$T/real_old" "$T/arch3/old_updates"
 run "symlinked old_updates dir is refused" 1 "${C[@]}"
 rm -f "$T/arch3/old_updates"
+# Existing symlinks at the target paths in archives must be refused BEFORE cp -f overwrites their targets.
+mkdir -p "$T/archives"
+printf 'dmg 0.2.0' > "$T/new/FSearch-0.2.0.dmg"
+(cd "$T/new" && shasum -a 256 FSearch-0.2.0.dmg > FSearch-0.2.0.dmg.sha256)
+printf '## [0.2.0]\n- z\n' >> "$T/CHANGELOG.md"
+printf 'UNTOUCHED' > "$T/victim"
+ln -s "$T/victim" "$T/archives/FSearch-0.2.0.dmg"
+D=("$ROOT/scripts/appcast.sh" --changelog "$T/CHANGELOG.md" --dmg "$T/new/FSearch-0.2.0.dmg" 0.2.0 "$T/archives")
+run "symlinked target DMG in archives is refused" 1 "${D[@]}"
+if [ "$(cat "$T/victim")" = "UNTOUCHED" ]; then
+  PASS=$((PASS+1)); echo "ok   victim file untouched when target DMG is a symlink"
+else
+  FAILN=$((FAILN+1)); echo "FAIL victim file was overwritten via target DMG symlink: $(cat "$T/victim")"
+fi
+rm -f "$T/archives/FSearch-0.2.0.dmg" "$T/archives/FSearch-0.2.0.dmg.sha256"
+printf 'UNTOUCHED' > "$T/victim2"
+ln -s "$T/victim2" "$T/archives/FSearch-0.2.0.dmg.sha256"
+run "symlinked target .sha256 in archives is refused" 1 "${D[@]}"
+if [ "$(cat "$T/victim2")" = "UNTOUCHED" ]; then
+  PASS=$((PASS+1)); echo "ok   victim2 file untouched when target .sha256 is a symlink"
+else
+  FAILN=$((FAILN+1)); echo "FAIL victim2 file was overwritten via target .sha256 symlink: $(cat "$T/victim2")"
+fi
+rm -f "$T/archives/FSearch-0.2.0.dmg" "$T/archives/FSearch-0.2.0.dmg.sha256"
+# Symlinked --dmg source or --dmg.sha256 source must also be refused.
+ln -s "$T/new/FSearch-0.2.0.dmg" "$T/new/sym.dmg"
+cp "$T/new/FSearch-0.2.0.dmg.sha256" "$T/new/sym.dmg.sha256"
+run "symlinked --dmg source is refused" 1 "$ROOT/scripts/appcast.sh" --changelog "$T/CHANGELOG.md" --dmg "$T/new/sym.dmg" 0.2.0 "$T/archives"
+rm -f "$T/new/sym.dmg" "$T/new/sym.dmg.sha256"
+cp "$T/new/FSearch-0.2.0.dmg" "$T/new/sym2.dmg"
+ln -s "$T/new/FSearch-0.2.0.dmg.sha256" "$T/new/sym2.dmg.sha256"
+run "symlinked --dmg.sha256 source is refused" 1 "$ROOT/scripts/appcast.sh" --changelog "$T/CHANGELOG.md" --dmg "$T/new/sym2.dmg" 0.2.0 "$T/archives"
+rm -f "$T/new/sym2.dmg" "$T/new/sym2.dmg.sha256"
 # generate_appcast on PATH must not be used (no GENERATE_APPCAST, none under build/).
 if [ ! -e "$ROOT/build/SourcePackages" ] && [ ! -e "$ROOT/build/release-derived/SourcePackages" ]; then
   (cd "$T/dl" && shasum -a 256 FSearch-1.2.3.dmg > FSearch-1.2.3.dmg.sha256)

@@ -67,10 +67,12 @@ mkdir -p build
 rm -rf "$OUT" "$OUT.log"
 trap 'rm -rf "$OUT" "$OUT.log"' EXIT
 
+ARCH=$(uname -m)
 scripts/generate-project.sh >/dev/null
 echo "== Extracting localization strings (FSearch + FSearchKit)"
 xcodebuild -project FSearch.xcodeproj -scheme FSearch -configuration Debug \
-  -derivedDataPath "$OUT" -destination 'platform=macOS,arch=arm64' \
+  -onlyUsePackageVersionsFromResolvedFile -clonedSourcePackagesDirPath build/SourcePackages \
+  -derivedDataPath "$OUT" -destination "platform=macOS,arch=$ARCH" \
   SWIFT_EMIT_LOC_STRINGS=YES CODE_SIGN_IDENTITY=- build > "$OUT.log" 2>&1 \
   || { tail -40 "$OUT.log"; exit 1; }
 rm -f "$OUT.log"
@@ -89,10 +91,10 @@ sync_catalog() {
 
 sync_catalog \
   "App/Resources/Localizable.xcstrings" \
-  "$OUT/Build/Intermediates.noindex/FSearch.build/Debug/FSearch.build/Objects-normal/arm64" \
+  "$OUT/Build/Intermediates.noindex/FSearch.build/Debug/FSearch.build/Objects-normal/$ARCH" \
   "fsearch"
 
 sync_catalog \
   "Packages/FSearchKit/Sources/FSearchKit/Resources/Localizable.xcstrings" \
-  "$OUT/Build/Intermediates.noindex/FSearchKit.build/Debug/FSearchKit.build/Objects-normal/arm64" \
+  "$OUT/Build/Intermediates.noindex/FSearchKit.build/Debug/FSearchKit.build/Objects-normal/$ARCH" \
   ""

@@ -303,7 +303,11 @@ verify_dmg() {
 
 mkdir -p "$ARCHIVES_DIR"
 TARGET_DMG="$ARCHIVES_DIR/FSearch-$VERSION.dmg"
+[ ! -L "$TARGET_DMG" ] || fail "refusing symlink in archives directory: $TARGET_DMG"
+[ ! -L "$TARGET_DMG.sha256" ] || fail "refusing symlink in archives directory: $TARGET_DMG.sha256"
 if [ -n "$DMG_SRC" ]; then
+  [ ! -L "$DMG_SRC" ] || fail "refusing symlink DMG source: $DMG_SRC"
+  [ ! -L "$DMG_SRC.sha256" ] || fail "refusing symlink checksum source: $DMG_SRC.sha256"
   [ -f "$DMG_SRC" ] || fail "DMG not found: $DMG_SRC"
   verify_dmg "$DMG_SRC" "$VERSION"
   if [ ! "$DMG_SRC" -ef "$TARGET_DMG" ]; then
@@ -311,7 +315,6 @@ if [ -n "$DMG_SRC" ]; then
     cp -f "$DMG_SRC.sha256" "$TARGET_DMG.sha256"
   fi
 fi
-[ ! -L "$TARGET_DMG" ] || fail "refusing symlink in archives directory: $TARGET_DMG"
 [ -f "$TARGET_DMG" ] || fail "expected DMG at $TARGET_DMG (pass --dmg PATH or copy it there first)"
 [ -n "$DMG_SRC" ] || verify_dmg "$TARGET_DMG" "$VERSION"
 [ -n "$OUTPUT" ] || OUTPUT="$ARCHIVES_DIR/appcast.xml"
