@@ -247,6 +247,19 @@ extension AppTests {
             #expect(await eventually { pc.selection == 1 })
             try #require(axNode(id: "result-\(b)", in: panel)).press()
             #expect(await eventually { env.workspace.opened.contains(URL(fileURLWithPath: b)) })
+
+            // Saved search row triggers onSavedSearch -> pc.run(saved) -> SearchWindowManager.openSavedSearch.
+            let saved = SavedSearch(name: "Heron Filter", query: "heron")
+            _ = env.app.savedSearches.add(saved)
+            var openedSaved: [SavedSearch] = []
+            let savedSeam = SearchWindowManager.openSavedSearch
+            SearchWindowManager.openSavedSearch = { _, s in openedSaved.append(s) }
+            defer { SearchWindowManager.openSavedSearch = savedSeam }
+
+            pc.show(app: env.app)
+            env.app.search.query = "heron"
+            try #require(await axWait(id: "saved-\(saved.id.uuidString)", in: panel)).press()
+            #expect(openedSaved == [saved] && !pc.isVisible)
         }
 
         @Test func updatePreviousAppAndRestoreFocusOnHide() throws {

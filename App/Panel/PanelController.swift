@@ -164,6 +164,7 @@ final class PanelController: PanelHost {
         app.search.query = state.query
         app.search.mode = state.mode
         selection = state.selection
+        viewState.savedSearches = app.savedSearches.load()
         viewState.resume(state)
         held.key.cancel()
         if external { held.external.arm(at: uptime()) } else { held.external.disarm() }
@@ -183,7 +184,8 @@ final class PanelController: PanelHost {
                 onEffect: { [weak self] effect, items in
                     self?.perform(effect, items)
                 }, onSelect: { [weak self] in self?.selection = $0 },
-                onCommand: { [weak self] in self?.run($0) }
+                onCommand: { [weak self] in self?.run($0) },
+                onSavedSearch: { [weak self] in self?.run($0) }
             ).environmentObject(app)
             p.contentView = NSHostingView(rootView: view)
             hostedApp = app
@@ -317,6 +319,12 @@ final class PanelController: PanelHost {
         case .searchWindow:
             if let app { SearchWindowManager.openWithMode(app, app.search.query, app.search.mode) }
         }
+        hide(returnFocus: false)
+    }
+
+    /// Opens a saved search from its panel row in a new Search Window and puts the launcher away.
+    func run(_ saved: SavedSearch) {
+        if let app { SearchWindowManager.openSavedSearch(app, saved) }
         hide(returnFocus: false)
     }
 

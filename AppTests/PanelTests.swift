@@ -393,5 +393,61 @@ extension AppTests {
             #expect(effects.first?.1 == [recent])
             #expect(commands.isEmpty)
         }
+
+        @Test func returnOnSelectedSavedSearchRunsOnSavedSearchAndRendersSection() async throws {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let saved = SavedSearch(name: "Swift Docs", query: "doc", mode: .content)
+            _ = env.app.savedSearches.add(saved)
+            env.daemon.onSearch = { _ in SearchReply(tookUs: 1, hits: []) }
+            env.app.search.query = "swift"
+            await env.app.search.refresh()
+
+            let viewState = PanelViewState(state: PanelState(selection: 0), savedSearches: [saved])
+            var ran: [SavedSearch] = []
+            let view = SearchView(
+                model: env.app.search, viewState: viewState, held: HeldKeyBox(), keys: PanelKeyFeed(),
+                geometry: PanelGeometry(), menu: AppMenuState(), isVisible: { true },
+                onEffect: { _, _ in }, onSelect: { _ in }, onCommand: { _ in },
+                onSavedSearch: { ran.append($0) }, app: env.app
+            )
+
+            #expect(view.handle(PanelInput.Press(key: .return)) == .handled)
+            #expect(ran == [saved])
+
+            let hosted = SearchView(
+                model: env.app.search, viewState: PanelViewState(savedSearches: []), held: HeldKeyBox(), keys: PanelKeyFeed(),
+                geometry: PanelGeometry(), menu: AppMenuState(), isVisible: { true },
+                onEffect: { _, _ in }, onSelect: { _ in }, onCommand: { _ in },
+                onSavedSearch: { ran.append($0) }
+            ).environmentObject(env.app)
+            let w = await render(hosted)
+            defer { w.close() }
+            NotificationCenter.default.post(name: SavedSearchStore.didChangeNotification, object: env.app.savedSearches)
+            #expect(await axWait("Saved Searches", in: w) != nil)
+            try #require(await axWait(id: "saved-\(saved.id.uuidString)", in: w)).press()
+            #expect(ran == [saved, saved])
+        }
+
+        @Test func panelControllerLoadsSavedSearchesAndRunsSavedSearchThroughSeam() {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let saved = SavedSearch(name: "Project Notes", query: "notes")
+            _ = env.app.savedSearches.add(saved)
+
+            var opened: [SavedSearch] = []
+            let prev = SearchWindowManager.openSavedSearch
+            SearchWindowManager.openSavedSearch = { _, s in opened.append(s) }
+            defer { SearchWindowManager.openSavedSearch = prev }
+
+            let pc = PanelController()
+            pc.show(app: env.app)
+            defer { pc.hide(returnFocus: false) }
+            #expect(pc.viewState.savedSearches == [saved])
+
+            pc.run(saved)
+            #expect(opened == [saved])
+            #expect(!pc.isVisible)
+        }
     }
 }

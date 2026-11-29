@@ -10,7 +10,7 @@ The launcher panel, opened with a shortcut. It searches by name, inside files, a
 
 Also in v1:
 
-- App commands in the panel ("settings" opens Settings) and the panel's FSearch menu (`⌘/`).
+- App commands in the panel ("settings" opens Settings, "window" opens a Search Window) and the panel's FSearch menu (`⌘/`), plus matching saved-search rows that open in a Search Window.
 - `fsearch://` URL scheme ([URL scheme](reference/url-scheme.md)) and the **Search Files** Shortcuts action ([Shortcuts](reference/shortcuts.md)).
 - Accessibility support (Reduce Motion, Reduce Transparency, Increase Contrast, VoiceOver labels and traits, keyboard defaults) and localized String Catalogs (8 languages shipped).
 - Open FSearch at login.
@@ -21,7 +21,6 @@ Also in v1:
 ## Next
 
 - Additional community translations beyond the initial 8 shipped languages (English, Japanese, Simplified Chinese, Spanish, French, German, Korean, and Brazilian Portuguese).
-- Optional Classic Panel saved-search rows.
 - Post-`0.1.0` daemon strategy decision ([ADR 0021](adr/0021-daemon-fork-vs-upstream-strategy.md)) for >1,000-row paging (`offset`/`sort`/`total_hits`), bundled helper `daemon.log` (`--log-file`), `status.version`, and daemon-side socket peer code-signature verification.
 
 ## v2: an Everything-style search window
@@ -34,7 +33,7 @@ Implemented on `main`:
 - Columns for name, folder, size, kind and date modified. Sort by any column; resize and reorder columns.
 - A status bar with the result count (noting when the 1,000-result cap is reached), selection count/size, and search time.
 - Toggles for match case, whole word, regex and search-in-path, plus clickable `type:` (including `type:font`), `kind:`, `ext:`, `in:`, `size:` and `mtime:` filter chips.
-- Built-in quick filters and user-saved searches (save, rename, delete, cross-window sync) in a toggleable sidebar, plus **Run Saved Search** integration in Apple Shortcuts.
+- Built-in quick filters and user-saved searches (save, rename, delete, cross-window sync) in a toggleable sidebar, matching **Saved Searches** rows in the Classic Panel (opening directly in a Search Window), plus **Run Saved Search** integration in Apple Shortcuts.
 - Keyboard first: the same actions as the panel (`⌘C` Copy Path(s) table-focused, `⌘⇧C` Copy File(s), `⌘Y` Quick Look with selection follow, `⌘⌫` Trash), multi-select, context menu (with **Open With** and non-toggle **Quick Look**), and drag out.
 - A toggleable Quick Look preview pane (100 ms `QLPreviewView` debounce and clean teardown) and inside-file results with the matching line.
 - More than one independent search window open at a time (`⌘N`), plus **Copy Search Link** (`SearchURL.fromSearchWindow`).

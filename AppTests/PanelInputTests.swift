@@ -524,6 +524,21 @@ extension AppTests {
             #expect(PanelInput.footerHints(selection: 4, shown: shown, rows: rows, revealsOnReturn: false, opensAtLine: false) == .fallback)
             #expect(PanelInput.footerHints(selection: 9, shown: shown, rows: rows, revealsOnReturn: false, opensAtLine: false) == .none)
         }
+
+        @Test func savedSearchRowRoutingHintsPreviewAndID() {
+            let saved = SavedSearch(name: "Settings Backup", query: "bak")
+            let shown: [ResultItem] = [.file(Wire.hit("/p/a.txt"))]
+            let rows = PanelRows(files: 1, query: "set", mode: .names, savedSearches: [saved])
+            // Row 0: file, Row 1: .command(.settings), Row 2: .savedSearch(saved), Row 3-4: fallbacks
+            #expect(PanelInput.route(.open(2), rows: rows) == .runSavedSearch(saved))
+            for e in [PanelEffect.reveal(2), .quickLook(2), .copyPath(2), .showActions(2)] {
+                #expect(PanelInput.route(e, rows: rows) == .ignore)
+            }
+            #expect(
+                PanelInput.footerHints(selection: 2, shown: shown, rows: rows, revealsOnReturn: false, opensAtLine: false) == .command)
+            #expect(PanelInput.previewPath(at: 2, shown: shown, rows: rows) == nil)
+            #expect(PanelInput.rowID(at: 2, shown: shown, rows: rows) == "saved-\(saved.id.uuidString)")
+        }
     }
 }
 

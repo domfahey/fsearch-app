@@ -23,6 +23,11 @@ final class SearchWindowManager {
         }
     }
 
+    /// Entry-point seam that opens a new Search Window pre-configured with a ``SavedSearch``.
+    static var openSavedSearch: @MainActor (AppState, SavedSearch) -> Void = { app, saved in
+        _ = SearchWindowManager.shared.openWindow(app: app, savedSearch: saved)
+    }
+
     /// Open windows keyed by identifier; cleaned up automatically on close.
     private(set) var windows: [UUID: NSWindow] = [:]
     private var windowOrder: [UUID] = []
@@ -57,20 +62,30 @@ final class SearchWindowManager {
     ///   - app: Shared app state (used to create independent window backends, saved-search store, and Recents).
     ///   - initialQuery: Optional starting query carried over from the panel.
     ///   - initialMode: Optional starting search mode.
+    ///   - savedSearch: Optional saved search configuration to apply on open.
     ///   - inert: When true (unit-test host), keeps the window off-screen and non-key.
     /// - Returns: Identifier of the newly opened window.
     @discardableResult
     func openWindow(
         app: AppState, initialQuery: String = "", initialMode: SearchMode = .names,
+        savedSearch: SavedSearch? = nil,
         inert: Bool = Presentation.inert
     ) -> UUID {
         let id = UUID()
         let model = app.makeSearchWindowModel()
-        model.query = initialQuery
-        model.mode = initialMode
+        if let savedSearch {
+            model.apply(savedSearch)
+        } else {
+            model.query = initialQuery
+            model.mode = initialMode
+        }
 
         let window = Self.makeWindow(inert: inert)
-        window.title = Self.windowTitle(for: initialQuery)
+        if let savedSearch {
+            window.title = Self.windowTitle(for: savedSearch.query.isEmpty ? savedSearch.name : savedSearch.query)
+        } else {
+            window.title = Self.windowTitle(for: initialQuery)
+        }
 
         let bridge = SearchWindowKeyBridge()
         window.keyBridge = bridge

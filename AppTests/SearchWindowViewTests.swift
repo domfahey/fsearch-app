@@ -1159,5 +1159,44 @@ extension AppTests {
             posMgr.position(h2, inert: false)
             #expect(h1.frame.origin != h2.frame.origin)
         }
+
+        @Test func openWindowWithSavedSearchAppliesConfigurationAndTitle() async throws {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let mgr = SearchWindowManager()
+            defer { mgr.closeAll() }
+
+            let savedWithQuery = SavedSearch(
+                name: "Swift Symbols",
+                query: "Router",
+                mode: .symbols,
+                options: SearchMatchOptions(matchCase: true, wholeWord: true, regex: false, searchInPath: false),
+                chips: [SearchFilterChip(kind: .ext, value: "swift")],
+                sort: SearchWindowSort(column: .modified, direction: .descending)
+            )
+            let id1 = mgr.openWindow(app: env.app, savedSearch: savedWithQuery, inert: true)
+            let win1 = try #require(mgr.windows[id1])
+            #expect(win1.title == "FSearch — Router")
+            #expect(await axWait(id: "chip-ext:swift", in: win1) != nil)
+            #expect(await axWait(id: "toggleMatchCase", in: win1)?.value == "On")
+            #expect(await axWait(id: "toggleWholeWord", in: win1)?.value == "On")
+
+            let savedNoQuery = SavedSearch(
+                name: "Recent Docs",
+                query: "",
+                mode: .names,
+                chips: [SearchFilterChip(kind: .type, value: "doc")]
+            )
+            let id2 = mgr.openWindow(app: env.app, savedSearch: savedNoQuery, inert: true)
+            let win2 = try #require(mgr.windows[id2])
+            #expect(win2.title == "FSearch — Recent Docs")
+            #expect(await axWait(id: "chip-type:doc", in: win2) != nil)
+
+            // Default openSavedSearch seam opens a window in SearchWindowManager.shared.
+            SearchWindowManager.openSavedSearch(env.app, savedWithQuery)
+            #expect(SearchWindowManager.shared.openCount == 1)
+            SearchWindowManager.shared.closeAll()
+            #expect(SearchWindowManager.shared.openCount == 0)
+        }
     }
 }
