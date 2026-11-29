@@ -495,9 +495,15 @@ final class SearchWindowUITests: PanelUITestCase {
         try press(.escape)
         waitForAbsence(field, 5)
 
-        // Toolbar Open Launcher Panel button opens the classic Panel from inside a Search Window.
+        // Toolbar Open Launcher Panel button hands off the active query and mode into the classic Panel.
         try click(windowElement("searchWindowOpenPanel", in: contentWin))
         waitFor(field, 10)
+        waitUntil(5, "handoff carried query into panel") { (self.field.value as? String ?? "") == "quokkaneedle" }
+        waitFor(modeChip("Inside files"), 5)
+        try press(.escape)
+        waitUntil(5, "query cleared") { (self.field.value as? String ?? "") == "" }
+        try press(.escape)
+        waitForAbsence(modeChip("Inside files"), 5)
         try press(.escape)
         waitForAbsence(field, 5)
 
