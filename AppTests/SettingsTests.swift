@@ -218,6 +218,61 @@ extension AppTests {
             #expect(testMode.dataOwnership == .helperOff, "test mode has no helper")
         }
 
+        @Test func performRemovalRefreshesStalePeerBeforeCheckingDataOwnership() async {
+            let helper = FakeHelper(.enabled)
+            let env = TestEnv(helper: helper)
+            defer { env.tearDown() }
+            let peer = PeerBox(.ours)
+            env.daemon.onPing = { _ in
+                peer.set(nil)
+                return false
+            }
+            let app = AppState(
+                options: env.app.options, defaults: env.defaults, helper: helper,
+                names: env.daemon, content: env.daemon, control: env.daemon, clock: env.clock.clock,
+                cliAgentInstalled: { false }, socketHolder: { .none }, peer: { peer.get() })
+            #expect(app.daemon.dataOwnership == .ours)
+            let login = LoginItemModel(service: FakeLoginItem(.enabled))
+            let u = make(env, helper: helper, login: nil)
+
+            await SettingsView.performRemoval(app: app, uninstaller: u, loginItem: login)
+
+            #expect(env.daemon.pings == 1)
+            #expect(app.daemon.connectedPeer == nil)
+            #expect(app.daemon.dataOwnership == .helperOff)
+            #expect(helper.unregistered == 1)
+            #expect(!env.workspace.trashed.contains(data))
+            guard case let .done(r) = u.phase else { Issue.record("not done"); return }
+            #expect(r.kept.count == 1 && r.kept[0].contains("couldn't confirm"))
+        }
+
+        @Test func performRemovalRefreshesStalePeerToOtherDaemonAndKeepsData() async {
+            let helper = FakeHelper(.enabled)
+            let env = TestEnv(helper: helper)
+            defer { env.tearDown() }
+            let peer = PeerBox(.ours)
+            env.daemon.onPing = { _ in
+                peer.set(.other)
+                return true
+            }
+            let app = AppState(
+                options: env.app.options, defaults: env.defaults, helper: helper,
+                names: env.daemon, content: env.daemon, control: env.daemon, clock: env.clock.clock,
+                cliAgentInstalled: { false }, socketHolder: { .none }, peer: { peer.get() })
+            let login = LoginItemModel(service: FakeLoginItem(.enabled))
+            let u = make(env, helper: helper, login: nil)
+
+            await SettingsView.performRemoval(app: app, uninstaller: u, loginItem: login)
+
+            #expect(env.daemon.pings == 1)
+            #expect(app.daemon.connectedPeer == .other)
+            #expect(app.daemon.dataOwnership == .helperOff)
+            #expect(helper.unregistered == 1)
+            #expect(!env.workspace.trashed.contains(data))
+            guard case let .done(r) = u.phase else { Issue.record("not done"); return }
+            #expect(r.kept.count == 1 && r.kept[0].contains("another fsearch daemon"))
+        }
+
         @Test func helperAwaitingApprovalIsUnregisteredButDataKept() async {
             let env = TestEnv()
             defer { env.tearDown() }
@@ -523,4 +578,12 @@ private final class SlowLoginItem: LoginItemService {
         status = .notRegistered
     }
     func openSystemSettingsLoginItems() {}
+}
+
+private final class PeerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: SocketHolder?
+    init(_ value: SocketHolder?) { self.value = value }
+    func get() -> SocketHolder? { lock.withLock { value } }
+    func set(_ newValue: SocketHolder?) { lock.withLock { value = newValue } }
 }

@@ -135,6 +135,12 @@ final class DaemonManager: ObservableObject {
     /// Whether the daemon answers a ping now.
     private func answers() async -> Bool { (try? await client.ping()) != nil }
 
+    /// Refreshes the connected peer identity and returns the resulting ``dataOwnership``.
+    func freshDataOwnership() async -> DataOwnership {
+        _ = await answers()
+        return dataOwnership
+    }
+
     /// Chooses and carries out the launch plan (see ``DaemonPlan``), leaving ``state`` set.
     ///
     /// A daemon that merely restarts gets a recheck window (longer with a CLI agent installed)
@@ -338,8 +344,9 @@ final class DaemonManager: ObservableObject {
     private func performRestart() async -> Bool {
         guard mayManageHelper else { return false }
         guard let service else { await refresh(); return false }
+        // Ping first so control.peer reflects the live socket peer before evaluating ownership.
+        let answering = await answers()
         let owns = ownsDaemon
-        let answering = owns ? true : await answers()
         guard mayManageHelper else { return false }
         switch DaemonPlan.restartAction(owns: owns, answers: answering) {
         case .refreshOnly: await refresh(); return false

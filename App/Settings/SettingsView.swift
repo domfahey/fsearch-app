@@ -135,10 +135,10 @@ struct SettingsView: View {
         }
     }
 
-    /// Captures daemon ownership before unregistering, runs the uninstaller, and refreshes app, daemon, and login item state.
+    /// Refreshes peer identity, captures daemon ownership before unregistering, runs the uninstaller, and refreshes app, daemon, and login item state.
     @MainActor
     static func performRemoval(app: AppState, uninstaller: Uninstaller, loginItem: LoginItemModel) async {
-        let ownership = app.daemon.dataOwnership
+        let ownership = await app.daemon.freshDataOwnership()
         await uninstaller.run(ownership: ownership, daemon: app.daemon, flushLog: { app.log.flush() })
         app.recentsChanged()
         app.savedSearchesChanged()
