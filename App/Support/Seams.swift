@@ -57,17 +57,24 @@ struct FileInfo: Equatable, Sendable {
     @MainActor
     static func onDisk(_ path: String) -> FileInfo? {
         var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else { return nil }
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
+            var st = stat()
+            if lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
+                return FileInfo(isDirectory: false, isExecutable: false, isPackage: false, resolvedPath: nil, isAlias: false)
+            }
+            return nil
+        }
         let url = URL(fileURLWithPath: path)
         let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isAliasFileKey])
         let isSymlink = values?.isSymbolicLink == true
-        let isAlias = (values?.isAliasFile == true) && !isSymlink
-        let resolvedPath = isSymlink ? url.resolvingSymlinksInPath().path : nil
+        let resolvedURL = isSymlink ? url.resolvingSymlinksInPath() : nil
+        let targetIsAlias = resolvedURL.flatMap { (try? $0.resourceValues(forKeys: [.isAliasFileKey]))?.isAliasFile } == true
+        let isAlias = ((values?.isAliasFile == true) && !isSymlink) || targetIsAlias
         return FileInfo(
             isDirectory: isDir.boolValue,
             isExecutable: !isDir.boolValue && FileManager.default.isExecutableFile(atPath: path),
             isPackage: isDir.boolValue && NSWorkspace.shared.isFilePackage(atPath: path),
-            resolvedPath: resolvedPath,
+            resolvedPath: resolvedURL?.path,
             isAlias: isAlias)
     }
 }

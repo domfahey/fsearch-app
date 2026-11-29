@@ -344,6 +344,109 @@ extension AppTests {
             #expect(env.workspace.revealed == [[URL(fileURLWithPath: symlink)]])
         }
 
+        @Test func symlinkToFinderAliasIsDetectedAsAliasAndRevealsOnReturn() throws {
+            let env = TestEnv()
+            defer { env.tearDown() }
+
+            let target = env.file("run.command", "#!/bin/sh\necho hi\n")
+            let targetURL = URL(fileURLWithPath: target)
+            let aliasURL = env.dir.appendingPathComponent("alias-to-script")
+            let bookmark = try targetURL.bookmarkData(
+                options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+            try URL.writeBookmarkData(bookmark, to: aliasURL)
+
+            let symlinkURL = env.dir.appendingPathComponent("readme.txt")
+            try FileManager.default.createSymbolicLink(atPath: symlinkURL.path, withDestinationPath: aliasURL.path)
+
+            let info = try #require(FileInfo.onDisk(symlinkURL.path))
+            #expect(info.isAlias)
+            #expect(FileActions.revealsOnReturn(.file(Wire.hit(symlinkURL.path)), editor: nil))
+        }
+
+        @Test func danglingSymlinkExistsOnDiskForRevealTerminalAndCopyFile() throws {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            env.workspace.allowSyntheticFiles = false
+            env.workspace.apps["com.apple.Terminal"] = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+
+            let missingTarget = env.dir.appendingPathComponent("does-not-exist.txt")
+            let dangling = env.dir.appendingPathComponent("dangling-link.txt")
+            try FileManager.default.createSymbolicLink(atPath: dangling.path, withDestinationPath: missingTarget.path)
+
+            #expect(FileInfo.onDisk(missingTarget.path) == nil)
+            let info = try #require(FileInfo.onDisk(dangling.path))
+            #expect(!info.isDirectory)
+            #expect(!info.isExecutable)
+            #expect(!info.isPackage)
+            #expect(!info.isAlias)
+            #expect(info.resolvedPath == nil)
+
+            var errors: [String] = []
+            #expect(FileActions.reveal(dangling.path) { errors.append($0) })
+            #expect(env.workspace.revealed == [[URL(fileURLWithPath: dangling.path)]])
+
+            FileActions.openTerminal(at: dangling.path) { errors.append($0) }
+            #expect(env.workspace.openedWith.first?.app == URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
+            #expect(env.workspace.openedWith.first?.urls.map(\.path) == [env.dir.path])
+
+            #expect(FileActions.copyFile(dangling.path) { errors.append($0) })
+            #expect(env.pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] == [URL(fileURLWithPath: dangling.path)])
+
+            #expect(errors.isEmpty)
+        }
+
+        @Test func untrustedEditorOnLaunchableContentHitRevealsAndChecksSignatureOnce() {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            env.workspace.apps[Editor.vscode.bundleId] = vscodeApp
+            env.workspace.schemeHandlers["vscode"] = [vscodeApp]
+            env.workspace.untrustedApps = [vscodeApp]
+
+            let script = ResultItem.line(path: "/tmp/script.command", match: Match(line: 1, text: "echo hi"))
+            var errors: [String] = []
+            #expect(!FileActions.open(script, editor: .vscode) { errors.append($0) })
+            #expect(env.workspace.opened.isEmpty)
+            #expect(env.workspace.openedWith.isEmpty)
+            #expect(env.workspace.revealed == [[URL(fileURLWithPath: "/tmp/script.command")]])
+            #expect(
+                errors == ["Not opening in Visual Studio Code: its code signature isn’t the genuine app’s. Revealed in Finder instead."])
+            #expect(env.workspace.checkedRequirements == [Editor.vscode.codeRequirement])
+        }
+
+        @Test func untrustedEditorOnNonLaunchableContentHitChecksSignatureOnceAndOpensDefault() {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            env.workspace.apps[Editor.vscode.bundleId] = vscodeApp
+            env.workspace.schemeHandlers["vscode"] = [vscodeApp]
+            env.workspace.untrustedApps = [vscodeApp]
+
+            let textHit = ResultItem.line(path: "/tmp/notes.txt", match: Match(line: 3, text: "hello"))
+            var errors: [String] = []
+            #expect(FileActions.open(textHit, editor: .vscode) { errors.append($0) })
+            #expect(env.workspace.opened == [URL(fileURLWithPath: "/tmp/notes.txt")])
+            #expect(env.workspace.openedWith.isEmpty)
+            #expect(env.workspace.revealed.isEmpty)
+            #expect(
+                errors == ["Not opening in Visual Studio Code: its code signature isn’t the genuine app’s. Opened with the default app."])
+            #expect(env.workspace.checkedRequirements == [Editor.vscode.codeRequirement])
+        }
+
+        @Test func openTerminalRejectsUntrustedTerminalApp() {
+            let env = TestEnv()
+            defer { env.tearDown() }
+            let fakeTerminal = URL(fileURLWithPath: "/Applications/FakeTerminal.app")
+            env.workspace.apps["com.apple.Terminal"] = fakeTerminal
+            env.workspace.untrustedApps = [fakeTerminal]
+
+            var errors: [String] = []
+            FileActions.openTerminal(at: "/p/x.txt") { errors.append($0) }
+
+            #expect(env.workspace.openedWith.isEmpty)
+            #expect(env.workspace.opened.isEmpty)
+            #expect(env.workspace.checkedRequirements == [#"anchor apple and identifier "com.apple.Terminal""#])
+            #expect(errors == ["Not opening Terminal: its code signature isn’t Apple’s."])
+        }
+
         @Test func trashGoesThroughTheWorkspace() throws {
             let env = TestEnv()
             defer { env.tearDown() }

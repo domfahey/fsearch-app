@@ -6397,6 +6397,58 @@
         }
       }
     },
+    "Not opening Terminal: its code signature isn’t Apple’s.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal wird nicht geöffnet: Die Codesignatur stammt nicht von Apple."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not opening Terminal: its code signature isn’t Apple’s."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se abre Terminal: su firma de código no pertenece a Apple."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouverture annulée dans Terminal : sa signature de code n’est pas celle d’Apple."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルを開きません: コード署名がAppleのものではありません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "터미널을 열지 않음: 코드 서명이 Apple의 서명이 아닙니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não aberto no Terminal: a assinatura de código não é da Apple."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未打开“终端”：其代码签名并非 Apple 签名。"
+          }
+        }
+      }
+    },
     "Not opening in %@: its code signature isn’t the genuine app’s. Opened with the default app.": {
       "localizations": {
         "de": {
@@ -6445,6 +6497,58 @@
           "stringUnit": {
             "state": "translated",
             "value": "未在 %@ 中打开：其代码签名并非正版 App 签名。已使用默认 App 打开。"
+          }
+        }
+      }
+    },
+    "Not opening in %@: its code signature isn’t the genuine app’s. Revealed in Finder instead.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird nicht in %@ geöffnet: Die Codesignatur entspricht nicht der echten App. Stattdessen im Finder angezeigt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not opening in %@: its code signature isn’t the genuine app’s. Revealed in Finder instead."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se abre en %@: su firma de código no pertenece a la app genuina. Se ha mostrado en el Finder."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouverture annulée dans %@ : sa signature de code ne correspond pas à celle de l’application d’origine. Affiché dans le Finder à la place."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@では開きません: コード署名が正規のアプリのものではありません。代わりにFinderで表示しました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 앱에서 열지 않음: 코드 서명이 정품 앱의 서명과 일치하지 않습니다. 대신 Finder에서 표시했습니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não aberto em %@: a assinatura de código não é a do aplicativo genuíno. Exibido no Finder."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在 %@ 中打开：其代码签名并非正版 App 签名。已在访达中显示。"
           }
         }
       }

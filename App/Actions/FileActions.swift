@@ -61,7 +61,11 @@ enum FileActions {
     /// drop the URL without an error, so the fallback below would never run.
     static func editorTarget(for item: ResultItem, editor: Editor?) -> (url: URL, app: URL)? {
         guard case let .line(path, match) = item, let e = editor, let appURL = editorApp(for: item, editor: e) else { return nil }
-        guard let lineURL = e.openURL(path: path, line: match.line),
+        return editorTarget(for: path, match: match, editor: e, appURL: appURL)
+    }
+
+    private static func editorTarget(for path: String, match: Match, editor: Editor, appURL: URL) -> (url: URL, app: URL) {
+        guard let lineURL = editor.openURL(path: path, line: match.line),
             workspace.urlsForApplications(toOpen: lineURL).contains(where: { $0.path == appURL.path })
         else { return (url(path), appURL) }
         return (lineURL, appURL)
@@ -115,10 +119,22 @@ enum FileActions {
     static func open(_ item: ResultItem, editor: Editor?, onError: @escaping @MainActor (String) -> Void) -> Bool {
         guard exists(item.path, onError) else { return false }
         let file = url(item.path)
-        guard let e = editor, let target = editorTarget(for: item, editor: e) else {
+        guard case let .line(path, match) = item, let e = editor, let app = installedEditorApp(for: item, editor: e) else {
+            return openInDefaultApp(file, onError: onError)
+        }
+        guard isGenuine(app, e) else {
+            if isLaunchable(item.path) {
+                workspace.activateFileViewerSelecting([file])
+                onError(
+                    String(
+                        localized:
+                            "Not opening in \(e.displayName): its code signature isn’t the genuine app’s. Revealed in Finder instead."
+                    ))
+                return false
+            }
             let opened = openInDefaultApp(file, onError: onError)
             // The editor is installed but isn't the genuine app: say so (unless the open itself failed, which says more).
-            if opened, let e = editor, let app = installedEditorApp(for: item, editor: e), !isGenuine(app, e) {
+            if opened {
                 onError(
                     String(
                         localized:
@@ -126,6 +142,7 @@ enum FileActions {
             }
             return opened
         }
+        let target = editorTarget(for: path, match: match, editor: e, appURL: app)
         let editorName = e.displayName
         // The editor may fail to take the URL (no handler, editor damaged): fall back to the default app,
         // unless the file is launchable — reveal in Finder instead of executing it.
@@ -220,6 +237,11 @@ enum FileActions {
         guard let terminal = workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
             Log.actions.error("Terminal not found")
             onError(String(localized: "Couldn't find Terminal"))
+            return
+        }
+        guard workspace.isTrustedApp(at: terminal, requirement: #"anchor apple and identifier "com.apple.Terminal""#) else {
+            Log.actions.error("Terminal at \(terminal.path, privacy: .private) failed its code signature check")
+            onError(String(localized: "Not opening Terminal: its code signature isn’t Apple’s."))
             return
         }
         workspace.open([url(folder)], withApplicationAt: terminal) { error in
