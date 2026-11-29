@@ -363,6 +363,74 @@ import Testing
         #expect(line.size == nil && line.mtime == nil)
     }
 
+    @Test func rowPreFormatsModifiedDate() {
+        let dated = SearchWindowRow(
+            item: .file(Hit(path: "/tmp/report.pdf", kind: "file", size: 512, mtime: 1_700_000_000, score: 10)))
+        #expect(dated.modifiedAt != nil)
+        #expect(!dated.modifiedFormatted.isEmpty)
+        #expect(dated.modifiedFormatted != "–")
+        #expect(dated.modifiedFormatted == dated.modifiedAt?.formatted(date: .abbreviated, time: .shortened))
+
+        let zeroMtime = SearchWindowRow(
+            item: .file(Hit(path: "/tmp/Folder", kind: "dir", size: 0, mtime: 0, score: 1)))
+        #expect(zeroMtime.modifiedAt == nil)
+        #expect(zeroMtime.modifiedFormatted == "–")
+
+        let line = SearchWindowRow(item: .line(path: "/tmp/main.swift", match: Match(line: 3, text: "hello")))
+        #expect(line.modifiedAt == nil)
+        #expect(line.modifiedFormatted == "–")
+    }
+
+    @Test func grepLinesRespectCapAndPreserveMetadata() {
+        let files = (0..<300).map { i in
+            let matches = (0..<5).map { j in
+                Match(line: j + 1, text: "  match \(i)-\(j)  ")
+            }
+            return FileMatches(path: "/Users/test/dir\u{202E}\(i)/file_\(i).swift", matches: matches)
+        }
+        let reply = GrepReply(tookUs: 420, complete: true, files: files)
+
+        let capped = SearchWindowRow.lines(from: reply, limit: 1000)
+        #expect(capped.rows.count == 1000)
+        #expect(capped.hitRowCap)
+
+        for index in [0, 4, 5, 500, 999] {
+            let fileIdx = index / 5
+            let matchIdx = index % 5
+            let expected = SearchWindowRow(
+                item: .line(path: files[fileIdx].path, match: files[fileIdx].matches[matchIdx]))
+            let actual = capped.rows[index]
+            #expect(actual == expected)
+            #expect(actual.name == expected.name)
+            #expect(actual.rawName == expected.rawName)
+            #expect(actual.folder == expected.folder)
+            #expect(actual.rawFolder == expected.rawFolder)
+            #expect(actual.kindLabel == expected.kindLabel)
+            #expect(actual.lineNumber == expected.lineNumber)
+            #expect(actual.matchText == expected.matchText)
+        }
+
+        let early = SearchWindowRow.lines(from: reply, limit: 2)
+        #expect(early.rows.count == 2)
+        #expect(early.hitRowCap)
+        #expect(early.rows.map(\.lineNumber) == [1, 2])
+        #expect(early.rows.allSatisfy { $0.path == files[0].path })
+
+        let smallReply = GrepReply(
+            tookUs: 10, complete: true,
+            files: [
+                FileMatches(path: "/tmp/a.swift", matches: [Match(line: 1, text: "a"), Match(line: 2, text: "b")]),
+                FileMatches(path: "/tmp/b.swift", matches: [Match(line: 3, text: "c"), Match(line: 4, text: "d")]),
+            ])
+        let underCap = SearchWindowRow.lines(from: smallReply, limit: 10)
+        #expect(underCap.rows.count == 4)
+        #expect(!underCap.hitRowCap)
+
+        let exactCap = SearchWindowRow.lines(from: smallReply, limit: 4)
+        #expect(exactCap.rows.count == 4)
+        #expect(exactCap.hitRowCap)
+    }
+
     @Test func sortsEveryColumnAscendingDescendingAndBreaksTiesDeterministically() {
         let a = SearchWindowRow(item: .file(Hit(path: "/b/zeta.txt", kind: "file", size: 100, mtime: 300, score: 10)))
         let b = SearchWindowRow(item: .file(Hit(path: "/a/alpha.md", kind: "file", size: 500, mtime: 100, score: 90)))
@@ -1022,6 +1090,60 @@ import Testing
         model.options = SearchMatchOptions(wholeWord: true)
         await model.refresh()
         #expect(model.rows.map(\.rawName) == ["notes.swift"])
+    }
+
+    @Test func midFlightSortChangeReSortsCompletedResults() async {
+        let gate = ContinuationGate()
+        let (started, startedCont) = AsyncStream.makeStream(of: Void.self)
+        let backend = StubBackend()
+        backend.state.withLock { s in
+            s.onSearch = { _, _ in
+                startedCont.yield()
+                await gate.wait()
+                return SearchReply(
+                    tookUs: 75,
+                    hits: [
+                        Hit(path: "/p/zeta.txt", kind: "file", size: 10, mtime: 100, score: 100),
+                        Hit(path: "/p/alpha.txt", kind: "file", size: 50, mtime: 200, score: 50),
+                        Hit(path: "/p/mid.txt", kind: "file", size: 30, mtime: 150, score: 75),
+                    ])
+            }
+        }
+        let model = SearchWindowModel(names: backend, content: backend)
+        model.query = "test"
+        #expect(model.sort == .defaultSort)
+
+        let task = Task { await model.refresh() }
+        var it = started.makeAsyncIterator()
+        _ = await it.next()
+        #expect(model.phase == .loading)
+
+        // Change sort while the search is executing off the main actor.
+        model.sort = SearchWindowSort(column: .name, direction: .ascending)
+        gate.release()
+        await task.value
+
+        #expect(model.phase == .results)
+        #expect(model.rows.map(\.rawName) == ["alpha.txt", "mid.txt", "zeta.txt"])
+
+        // Subsequent normal search with non-default sort preserves the configured sort.
+        let fastBackend = StubBackend()
+        fastBackend.state.withLock { s in
+            s.onSearch = { _, _ in
+                SearchReply(
+                    tookUs: 25,
+                    hits: [
+                        Hit(path: "/p/zeta.txt", kind: "file", size: 10, mtime: 100, score: 100),
+                        Hit(path: "/p/alpha.txt", kind: "file", size: 50, mtime: 200, score: 50),
+                    ])
+            }
+        }
+        let sortedModel = SearchWindowModel(names: fastBackend, content: fastBackend)
+        sortedModel.sort = SearchWindowSort(column: .size, direction: .descending)
+        sortedModel.query = "fast"
+        await sortedModel.refresh()
+        #expect(sortedModel.phase == .results)
+        #expect(sortedModel.rows.map(\.rawName) == ["alpha.txt", "zeta.txt"])
     }
 }
 

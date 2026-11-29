@@ -33,6 +33,10 @@ Times are per operation (stored in ns, shown as ns/µs/ms).
 | `keystroke.panelRows.50` | `PanelRows.count` + `row(at:)` for every row of a 50-result list |
 | `keystroke.panelKeys.reduce10` | `PanelState.reduce(_:)` over a 10-key burst |
 | `decode.search50`, `decode.grep50` | `DaemonClient.decodeReply` of a 50-hit `SearchReply` and a 50-file (3 lines each) `GrepReply` |
+| `decode.search1000` | `DaemonClient.decodeReply` of a 1,000-hit `SearchReply` |
+| `window.compile` | `SearchWindowQuery.compile` for a multi-term names query with match toggles and filter chips |
+| `window.clientFilter.1000` | `SearchWindowQuery.ClientFilter.matches(path:)` over 1,000 hits |
+| `window.sort.1000` | `SearchWindowRow.sort(_:by:)` sorting 1,000 rows by file name |
 | `searchlog.append.10k` | `SearchLog.append` onto a 10,000-line log (file reset before each sample) |
 | `searchlog.entries.10k` | `SearchLog.entries()` reading a 10,000-line log |
 | `debugformat.row` | `DebugFormat.daemonMs` + `roundTrip` + `bytes` (one log row) |
@@ -97,7 +101,7 @@ tune it, and `--record` keeps your value):
 
 | Group | Tolerance | Why |
 | --- | --- | --- |
-| in-process (`keystroke.*`, `decode.*`, `searchlog.entries.10k`, `debugformat.*`, `client.*`, `model.*`) | +20% | run-to-run spread is under 10% even with other builds running |
+| in-process (`keystroke.*`, `window.*`, `decode.*`, `searchlog.entries.10k`, `debugformat.*`, `client.*`, `model.*`) | +20% | run-to-run spread is under 10% even with other builds running |
 | `searchlog.append.10k` | +50% | file I/O per append; moved by other processes' disk activity (seen +19% to +40% on a busy machine) |
 | daemon name search and status (`daemon.search.*`, `daemon.status`) | +35% | sub-millisecond round trips to another process; scheduler noise |
 | daemon content search (`daemon.grep.*`) | +50% | fans out over the daemon's thread pool, so it moves most with load on other cores |
