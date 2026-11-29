@@ -168,7 +168,7 @@ struct SearchPreviewPane: View {
                 }
                 GridRow {
                     Text("Modified").font(.caption).foregroundStyle(.secondary)
-                    Text(verbatim: row.modifiedAt?.formatted(date: .abbreviated, time: .shortened) ?? "–").font(.caption)
+                    Text(verbatim: row.modifiedFormatted).font(.caption)
                 }
             }
 

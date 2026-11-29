@@ -555,7 +555,7 @@ struct SearchWindowView: View {
                 .customizationID("kind")
 
                 TableColumn("Date Modified", sortUsing: SearchWindowComparator(.modified)) { row in
-                    Text(verbatim: row.modifiedAt?.formatted(date: .abbreviated, time: .shortened) ?? "–")
+                    Text(verbatim: row.modifiedFormatted)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -819,7 +819,8 @@ struct SearchWindowView: View {
     func copySelectedPaths() { SearchWindowActions.copyPaths(selectedRows) }
     func copySelectedFiles() { SearchWindowActions.copyFiles(selectedRows, onError: showWindowError) }
     func copySearchLink() {
-        let link = SearchURL(query: model.query, mode: model.mode, interface: .window).url.absoluteString
+        let link = SearchURL.fromSearchWindow(query: model.query, mode: model.mode, options: model.options, chips: model.chips).url
+            .absoluteString
         FileActions.copyPath(link)
     }
     func openLauncherPanel() {
