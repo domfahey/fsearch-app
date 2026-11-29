@@ -37,8 +37,25 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo xcode-select -s /Applications/Xcode_${{ matrix.xcode }}.app
-      - run: scripts/setup-rust.sh
-      - run: scripts/build-daemon.sh --host-only
+      - name: Cache pinned daemon binary
+        id: daemon-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            Vendor/fsearch
+            Vendor/fsearch.rev
+          key: ${{ runner.os }}-daemon-host-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('scripts/build-daemon.sh') }}
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/setup-rust.sh
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/build-daemon.sh --host-only
+      - name: Verify cached daemon binary
+        if: steps.daemon-cache.outputs.cache-hit == 'true'
+        run: |
+          test -x Vendor/fsearch || { echo "::error::cached Vendor/fsearch is missing or not executable"; exit 1; }
+          rev=$(grep -m1 '^REV=' scripts/build-daemon.sh | grep -o '[0-9a-f]\{40\}' || true)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not read REV from scripts/build-daemon.sh"; exit 1; }
+          [ "$(cat Vendor/fsearch.rev)" = "$rev" ] || { echo "::error::cached Vendor/fsearch.rev does not match pinned $rev"; exit 1; }
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
         working-directory: Packages/FSearchKit
       - run: swift build --product FSearchBench -Xswiftc -warnings-as-errors
@@ -54,10 +71,32 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app
-      - run: scripts/setup-rust.sh
+      - name: Cache pinned daemon binary
+        id: daemon-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            Vendor/fsearch
+            Vendor/fsearch.rev
+          key: ${{ runner.os }}-daemon-universal-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('scripts/build-daemon.sh') }}
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/setup-rust.sh
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/build-daemon.sh
+      - name: Verify cached daemon binary
+        if: steps.daemon-cache.outputs.cache-hit == 'true'
+        run: |
+          test -x Vendor/fsearch || { echo "::error::cached Vendor/fsearch is missing or not executable"; exit 1; }
+          rev=$(grep -m1 '^REV=' scripts/build-daemon.sh | grep -o '[0-9a-f]\{40\}' || true)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not read REV from scripts/build-daemon.sh"; exit 1; }
+          [ "$(cat Vendor/fsearch.rev)" = "$rev" ] || { echo "::error::cached Vendor/fsearch.rev does not match pinned $rev"; exit 1; }
       - run: scripts/install-xcodegen.sh
-      - run: scripts/build-daemon.sh
       - run: scripts/generate-project.sh
+      - name: Cache SwiftPM packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: build/SourcePackages
+          key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
       - run: >
           xcodebuild -project FSearch.xcodeproj -scheme FSearch -configuration Debug
           -onlyUsePackageVersionsFromResolvedFile -derivedDataPath build -destination 'generic/platform=macOS'
@@ -348,8 +387,25 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app
-      - run: scripts/setup-rust.sh
-      - run: scripts/build-daemon.sh --host-only
+      - name: Cache pinned daemon binary
+        id: daemon-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            Vendor/fsearch
+            Vendor/fsearch.rev
+          key: ${{ runner.os }}-daemon-host-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('scripts/build-daemon.sh') }}
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/setup-rust.sh
+      - if: steps.daemon-cache.outputs.cache-hit != 'true'
+        run: scripts/build-daemon.sh --host-only
+      - name: Verify cached daemon binary
+        if: steps.daemon-cache.outputs.cache-hit == 'true'
+        run: |
+          test -x Vendor/fsearch || { echo "::error::cached Vendor/fsearch is missing or not executable"; exit 1; }
+          rev=$(grep -m1 '^REV=' scripts/build-daemon.sh | grep -o '[0-9a-f]\{40\}' || true)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not read REV from scripts/build-daemon.sh"; exit 1; }
+          [ "$(cat Vendor/fsearch.rev)" = "$rev" ] || { echo "::error::cached Vendor/fsearch.rev does not match pinned $rev"; exit 1; }
       - name: Run benchmarks and compare against ci-macos-26 baseline
         run: |
           rc=0
