@@ -117,6 +117,7 @@ Nothing has been released yet. Version 0.1.0 will be the first release. "Fixed" 
 
 ### Security
 
+- The bundled daemon now uses `serde_json` 1.0.157 to address RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. Serde 1.0.230 replaces the yanked 1.0.229 packages.
 - The app only talks to a daemon socket owned by the same user. Daemon errors are logged as private.
 - The test hooks (`-FSEARCH_SOCKET`, XCTest environment variables) work only in Debug builds.
 - Release builds no longer inject `get-task-allow`, and the helper is signed with its own identifier.

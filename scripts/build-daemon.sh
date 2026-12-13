@@ -18,15 +18,14 @@ case "${1:-}" in
 esac
 [ $# -eq 0 ] || { echo "build-daemon: unexpected arguments: $*" >&2; exit 2; }
 REPO=${FSEARCH_REPO:-https://github.com/domfahey/fsearch.git}
-REV=${FSEARCH_REV:-d26cf78da7a0136b0632aa7cc55d271ae7b049e7}   # domfahey/fsearch fork (adds ba100f4 stray-daemon takeover + tests); upstream closed #12-#14, re-pin per ADR 0013
+REV=${FSEARCH_REV:-d8c2ae6a321f7f776157ce5de35cfb9fe1773300}   # domfahey/fsearch fork with ba100f4, integration tests and the Serde fixes (ADR 0013)
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # The physical path (/private/var/..., not the /var/... symlink mktemp returns): cargo sees
 # the physical one, and --remap-path-prefix below must match it to keep it out of the binary.
 WORK=$(cd "$(mktemp -d)" && pwd -P)
 # The clone and target builds are large; remove them however the script ends.
 trap 'rm -rf "$WORK"' EXIT
-# Fetch exactly the pinned commit. It is reachable through the protected tag
-# app-pin-2026-10-10 on the fork, so no branch is needed.
+# Fetch the exact commit retained by the fork's app-pin-2026-12-13 tag.
 git init -q "$WORK/fsearch"
 git -C "$WORK/fsearch" fetch --quiet --depth 1 "$REPO" "$REV"
 git -C "$WORK/fsearch" checkout --quiet FETCH_HEAD
