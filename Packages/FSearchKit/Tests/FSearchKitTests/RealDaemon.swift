@@ -13,10 +13,36 @@ final class RealDaemon {
     private let watchdog = Pipe()
     var socketPath: String { home.path + "/Library/Application Support/FSearch/fsearch.sock" }
 
+    static let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../..").standardized.path
+    private static let vendor = "\(checkout)/Vendor/fsearch"
+
+    /// Only direct SwiftPM runs without a requested snapshot may use the mutable cache.
+    static func selectedPath(snapshot: String?) -> String? {
+        guard let snapshot else { return vendor }
+        let prefix = "\(checkout)/build/kit-daemon."
+        guard snapshot.hasPrefix(prefix), snapshot.dropFirst(prefix.count).wholeMatch(of: #/[A-Za-z0-9]{6}/fsearch/#) != nil else {
+            return nil
+        }
+        return snapshot
+    }
+
     static var binary: URL? {
-        let p = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../Vendor/fsearch").standardized
-        return FileManager.default.isExecutableFile(atPath: p.path) ? p : nil
+        guard let path = selectedPath(snapshot: ProcessInfo.processInfo.environment["FSEARCH_KIT_DAEMON"]) else { return nil }
+        let url = URL(fileURLWithPath: path)
+        guard url.resolvingSymlinksInPath() == url.standardizedFileURL,
+            (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+            FileManager.default.isExecutableFile(atPath: path)
+        else { return nil }
+        return url
+    }
+
+    /// Match even a removed snapshot, but only this checkout's exact fixture commands.
+    static func isFixtureCommand(_ command: String) -> Bool {
+        let suffix = " serve"
+        guard command.hasSuffix(suffix) else { return false }
+        let path = String(command.dropLast(suffix.count))
+        return path == vendor || selectedPath(snapshot: path) != nil
     }
 
     /// `sh -c` wrapper: $0 = binary, $1 = temp home. Starts the daemon with
@@ -36,15 +62,14 @@ final class RealDaemon {
         """
 
     /// Kill orphaned fixture daemons from earlier, hard-killed test runs: this
-    /// repo's Vendor/fsearch, parent gone (ppid 1), HOME under /private/tmp/fsk-.
+    /// repo's fixture binary, parent gone (ppid 1), HOME under /private/tmp/fsk-.
     /// Anything else (the user's own daemon, live fixtures) is left alone.
     static let sweepOnce: Void = sweep()
 
     static func sweep() {
-        guard let bin = binary?.path else { return }
         for line in sh("/bin/ps", ["-axww", "-o", "pid=,ppid=,command="]).split(separator: "\n") {
             let f = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-            guard f.count == 3, f[1] == "1", f[2] == "\(bin) serve", let pid = Int32(f[0]) else { continue }
+            guard f.count == 3, f[1] == "1", isFixtureCommand(String(f[2])), let pid = Int32(f[0]) else { continue }
             let env = sh("/bin/ps", ["eww", "-o", "pid=,command=", "-p", String(pid)])
             guard let r = env.range(of: "HOME=/private/tmp/fsk-") else { continue }
             let home = String(env[r.lowerBound...].dropFirst(5).prefix { $0 != " " && $0 != "\n" })

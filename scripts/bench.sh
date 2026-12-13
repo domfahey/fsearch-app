@@ -25,9 +25,9 @@
 # /tmp/fsb.* directory, which this script removes on exit (and kills the daemon
 # if it is still running).
 #
-# Prerequisites: Xcode's Swift toolchain, and the daemon at Vendor/fsearch (or
-# $FSEARCH_DAEMON; scripts/build-daemon.sh makes it). It never touches the real
-# index, ~/Library/Application Support/FSearch or the user's LaunchAgents.
+# Prerequisites: Xcode's Swift toolchain and, unless --skip-daemon is set, the
+# pinned daemon at Vendor/fsearch or a custom $FSEARCH_DAEMON. It never touches
+# the real index, ~/Library/Application Support/FSearch or the user's LaunchAgents.
 #
 # Exit codes: 0 pass (or report-only, or no baseline for this machine); 1 a
 # metric regressed twice; 64 bad usage; 75 inconclusive (busy machine or slow
@@ -44,7 +44,7 @@ BASELINE="$ROOT/bench/baseline.json"
 RESULTS="$ROOT/bench/results"
 
 # Flags for this script; everything in PASS is forwarded to the benchmark binary.
-RECORD=0 PROVISIONAL=0 REPORT_ONLY=0 SELF_TEST=0 PARTIAL=0
+RECORD=0 PROVISIONAL=0 REPORT_ONLY=0 SELF_TEST=0 PARTIAL=0 SKIP_DAEMON=0
 PASS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,7 +52,7 @@ while [ $# -gt 0 ]; do
     --provisional) PROVISIONAL=1 ;;
     --report-only) REPORT_ONLY=1; PASS+=(--report-only) ;;
     --self-test) SELF_TEST=1 ;;
-    --skip-daemon) PARTIAL=1; PASS+=(--skip-daemon) ;;
+    --skip-daemon) PARTIAL=1; SKIP_DAEMON=1; PASS+=(--skip-daemon) ;;
     --filter)
       [ $# -ge 2 ] || { echo "bench.sh: --filter needs a value" >&2; exit 64; }
       PARTIAL=1; PASS+=("$1" "$2"); shift ;;
@@ -88,6 +88,38 @@ trap cleanup EXIT
 # Turn Ctrl-C and TERM into a normal exit so the EXIT trap above still runs.
 trap 'exit 130' INT TERM
 
+# Explicit overrides can have a marker beside the binary or its symlink target.
+override_rev() {
+  local rev="" dir target
+  dir=$(cd "$(dirname "$DAEMON")" 2>/dev/null && pwd -P || true)
+  if [ -L "$DAEMON" ]; then
+    target=$(readlink "$DAEMON")
+    case "$target" in /*) ;; *) target="$dir/$target" ;; esac
+    [ -f "$(dirname "$target")/fsearch.rev" ] && rev=$(cat "$(dirname "$target")/fsearch.rev")
+  fi
+  if [ -z "$rev" ] && [ -n "$dir" ] && [ -f "$dir/fsearch.rev" ]; then
+    rev=$(cat "$dir/fsearch.rev")
+  fi
+  if [ -z "$rev" ]; then
+    rev="pin:$(sed -nE 's/^REV=\$\{FSEARCH_REV:-([0-9a-f]+)\}.*/\1/p' "$ROOT/scripts/build-daemon.sh")"
+  fi
+  echo "$rev"
+}
+
+DAEMON=${FSEARCH_DAEMON:-}
+if [ "$SKIP_DAEMON" = 1 ]; then
+  REV=skipped
+elif [ -n "$DAEMON" ] && { [ ! -f "$DAEMON" ] || [ ! -x "$DAEMON" ]; }; then
+  echo "bench: FSEARCH_DAEMON is missing or not executable: $DAEMON" >&2
+  exit 1
+elif [ -n "$DAEMON" ] && [ ! "$DAEMON" -ef "$ROOT/Vendor/fsearch" ]; then
+  REV=$(override_rev)
+else
+  # Copy under the cache lock before building, then reuse the same file for all retries.
+  DAEMON="$WORK/fsearch"
+  REV=$(/bin/bash "$ROOT/scripts/build-daemon.sh" --snapshot "$DAEMON")
+fi
+
 echo "==> building FSearchBench (release)"
 BUILD_LOG="$WORK/build.log"
 if ! (cd "$PKG" && swift build -c release --product FSearchBench > "$BUILD_LOG" 2>&1); then
@@ -100,29 +132,6 @@ BIN="$(cd "$PKG" && swift build -c release --show-bin-path)/FSearchBench"
 [ -x "$BIN" ] || { echo "bench.sh: build failed" >&2; exit 1; }
 
 MACHINE=${BENCH_MACHINE:-$("$BIN" machine-key)}
-DAEMON=${FSEARCH_DAEMON:-$ROOT/Vendor/fsearch}
-
-# Daemon revision: the .rev next to $DAEMON (or its symlink target), else Vendor/fsearch.rev,
-# else the pin in build-daemon.sh.
-daemon_rev() {
-  local rev="" dir target
-  dir=$(cd "$(dirname "$DAEMON")" 2>/dev/null && pwd -P || true)
-  if [ -L "$DAEMON" ]; then
-    target=$(readlink "$DAEMON")
-    case "$target" in /*) ;; *) target="$dir/$target" ;; esac
-    [ -f "$(dirname "$target")/fsearch.rev" ] && rev=$(cat "$(dirname "$target")/fsearch.rev")
-  fi
-  if [ -z "$rev" ] && [ -n "$dir" ] && [ -f "$dir/fsearch.rev" ]; then
-    rev=$(cat "$dir/fsearch.rev")
-  elif [ -z "$rev" ] && [ "$DAEMON" = "$ROOT/Vendor/fsearch" ] && [ -f "$ROOT/Vendor/fsearch.rev" ]; then
-    rev=$(cat "$ROOT/Vendor/fsearch.rev")
-  fi
-  if [ -z "$rev" ]; then
-    rev="pin:$(sed -nE 's/^REV=\$\{FSEARCH_REV:-([0-9a-f]+)\}.*/\1/p' "$ROOT/scripts/build-daemon.sh")"
-  fi
-  echo "$rev"
-}
-REV=$(daemon_rev)
 XCODE=$(xcodebuild -version 2>/dev/null | paste -sd ' ' - || echo unknown)
 SWIFTV=$(swift --version 2>&1 | head -1 || echo unknown)
 

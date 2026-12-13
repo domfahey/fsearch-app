@@ -22,7 +22,7 @@
 # activation and Sparkle, which tests replace with fakes and never run for real.
 #
 # Prerequisites: Xcode, and `xcodegen generate` run once (FSearch.xcodeproj);
-# the daemon at Vendor/fsearch for the UI tests. It never launches the app outside
+# the daemon at Vendor/fsearch for Kit and UI tests. It never launches the app outside
 # those test runs and never touches the real index or the user's real defaults.
 # Exit codes: 0 ok; 1 a test failed, a gate was missed or a report couldn't be
 # built; 2 bad usage or a malformed --min.
@@ -75,7 +75,7 @@ trap sweep_test_defaults EXIT
 # FSearchKit line coverage from SwiftPM (llvm-cov), gated by --min.
 kit_coverage() {
   echo "== FSearchKit (swift test --enable-code-coverage)"
-  ( cd Packages/FSearchKit && swift test --enable-code-coverage > "$OUT_ABS/kit.log" 2>&1 ) || {
+  /bin/bash scripts/test-kit.sh --enable-code-coverage > "$OUT_ABS/kit.log" 2>&1 || {
     grep -E '✘|Issue recorded|Expectation failed' "$OUT_ABS/kit.log" | head -40 || true
     tail -20 "$OUT_ABS/kit.log"
     echo "coverage: FSearchKit tests failed" >&2

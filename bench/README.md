@@ -6,7 +6,7 @@ compares them with this machine's entry in `bench/baseline.json`.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-scripts/build-daemon.sh            # once, for the daemon end-to-end metrics
+scripts/build-daemon.sh --if-needed  # refresh a missing or stale helper
 scripts/bench.sh                   # run + regression check (exit 1 on a regression)
 scripts/bench.sh --record          # run + rewrite this machine's baseline entry
 scripts/bench.sh --record --provisional   # same, marked provisional (noisy machine)
@@ -52,8 +52,15 @@ Times are per operation (stored in ns, shown as ns/µs/ms).
 | `daemon.status` | real daemon `status` round trip |
 | `canary.cpu`, `canary.parallel` | fixed integer loop on one thread / on every core: machine-load detectors, never counted as regressions |
 
-The daemon metrics run `Vendor/fsearch serve` (or `$FSEARCH_DAEMON`) with a
-temp `HOME` and `FSEARCH_ROOT=$HOME/root` under a fresh `/tmp/fsb.*` directory
+Before building the benchmark, `scripts/bench.sh` checks the requested revision
+and host architecture, then copies `Vendor/fsearch` while holding the cache lock.
+Every run and retry uses this private copy, even if another build replaces the
+cached helper. Set `FSEARCH_DAEMON` to an existing executable to run it directly. A path
+that points back to the cache still uses a private copy. Use `--skip-daemon`
+to run without a helper.
+
+The daemon metrics run `fsearch serve` with a temporary `HOME` and
+`FSEARCH_ROOT=$HOME/root` under a fresh `/tmp/fsb.*` directory
 (the daemon only content-indexes under `HOME`). The tree is generated with a
 fixed seed: 50,000 empty files across 1,000 nested folders plus 2,000 small
 source/text files with known lines (definitions `heron_<i>`, "the quantum
@@ -65,9 +72,11 @@ signal handler, and a `trap` in `bench.sh`). It never touches
 `~/Library/Application Support/FSearch` or the real index. Hit counts are kept
 in each metric's `info` so a query that silently stops matching shows up.
 
-Each results file records the machine: chip, model, cores, macOS, Xcode,
-Swift, the daemon revision (`Vendor/fsearch.rev`, else the pin in
-`scripts/build-daemon.sh`) and the 1-minute load average at start.
+Each results file records the chip, model, cores, macOS, Xcode, Swift, the
+daemon revision and the 1-minute load average at start. The default revision
+comes from the checked copy. For a custom binary the script reads `fsearch.rev`
+beside the binary or its symlink target, falling back to the build script's
+pin with a `pin:` prefix. A run with `--skip-daemon` reports `skipped`.
 
 ## Regression check
 

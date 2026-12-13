@@ -115,7 +115,7 @@ build: Vendor/fsearch project ## Build the universal Debug app (same as CI)
 	$(Q)$(XCODEBUILD) $(XCODE_DAEMON_REV) build
 
 test: Vendor/fsearch ## Run FSearchKit tests (builds Vendor/fsearch if missing or stale)
-	$(Q)cd Packages/FSearchKit && swift test
+	$(Q)$(SHELL) scripts/test-kit.sh
 
 apptest: Vendor/fsearch project ## Run the app unit tests (AppTests) and report their coverage
 	$(Q)scripts/coverage.sh --unit-only
@@ -129,7 +129,10 @@ coverage: Vendor/fsearch project ## Coverage report for FSearchKit and both app 
 coverage-kit: Vendor/fsearch ## Coverage report for FSearchKit only
 	$(Q)scripts/coverage.sh --kit-only
 
-bench: Vendor/fsearch ## Run the benchmarks
+ifndef FSEARCH_DAEMON
+bench: Vendor/fsearch
+endif
+bench: ## Run the benchmarks
 	$(Q)scripts/bench.sh
 
 format: ## Format Swift sources in place

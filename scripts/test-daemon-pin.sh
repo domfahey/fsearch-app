@@ -8,8 +8,8 @@ trap 'rm -rf "$T"' EXIT
 cd "$T"
 mkdir -p scripts Vendor bin Packages/FSearchKit
 cp "$ROOT/Makefile" .
-cp "$ROOT/scripts/build-daemon.sh" scripts/
-unset FSEARCH_REV FSEARCH_HOST_ONLY MAKEFLAGS
+cp "$ROOT/scripts/build-daemon.sh" "$ROOT/scripts/test-kit.sh" scripts/
+unset FSEARCH_REV FSEARCH_HOST_ONLY FSEARCH_DAEMON MAKEFLAGS
 export FSEARCH_REPO="$T/unavailable" GIT_ALLOW_PROTOCOL=file
 pin=$(grep -m1 '^REV=' scripts/build-daemon.sh | grep -o '[0-9a-f]\{40\}')
 other=1111111111111111111111111111111111111111
@@ -57,6 +57,12 @@ test "$(cat Vendor/fsearch.rev)" = "$other"
 echo "ok   failed fetch preserves the old helper and marker"
 expect_invalid "a stale revision"
 grep -q 'make daemon' out || fail "a stale revision needs a recovery hint"
+if /bin/bash scripts/build-daemon.sh --snapshot snapshot >out 2>&1 || [ -e snapshot ]; then
+  fail "a stale pin must not reach a test or benchmark snapshot"
+fi
+echo "ok   snapshots reject a stale revision"
+FSEARCH_DAEMON="$T/helper" make -s bench >out 2>&1 || fail "explicit bench helper should bypass Vendor"
+echo "ok   benchmark override does not rebuild the default helper"
 printf '%.7s\n' "$pin" > Vendor/fsearch.rev
 expect_rebuild "abbreviated revision"
 if FSEARCH_REV=${pin:0:7} /bin/bash scripts/build-daemon.sh --check >out 2>&1; then
@@ -87,9 +93,13 @@ grep -Fxq "FSEARCH_REV=$other" out && grep -Fxq "FSEARCH_REV=$other" build/type.
 )
 test -f lock-observed || fail "did not observe the embed copy"
 cmp helper embedded
-rm embedded
 echo "ok   matching override reaches Xcode and embeds the universal helper"
 printf '%s\n' "$pin" > Vendor/fsearch.rev
+chmod 0644 embedded
+/bin/bash scripts/build-daemon.sh --embed embedded
+[ -x embedded ] || fail "embedding over an existing file must restore execute permission"
+rm embedded
+echo "ok   embedding restores execute permission"
 chmod -x Vendor/fsearch
 expect_rebuild "non-executable helper"
 chmod +x Vendor/fsearch
@@ -126,16 +136,33 @@ expect_rebuild "thin helper with a matching revision"
 FSEARCH_HOST_ONLY=1 expect_rebuild "make build with host-only environment" build
 expect_rebuild "mixed Kit and app goals with a host-only override" FSEARCH_HOST_ONLY=1 test build
 FSEARCH_HOST_ONLY=1 /bin/bash scripts/build-daemon.sh --check
+rev=$(/bin/bash scripts/build-daemon.sh --snapshot snapshot)
+[ "$rev" = "$pin" ] && [ -x snapshot ] && cmp Vendor/fsearch snapshot ||
+  fail "snapshot must return the revision of the native helper it copied"
+echo "ok   snapshot pairs a native executable and revision"
 FSEARCH_HOST_ONLY=1 make -s test coverage-kit bench
 echo "ok   Kit, coverage-kit and bench accept a deliberate host-only build"
 if [ "$(uname -m)" = arm64 ]; then foreign=x86_64; else foreign=arm64; fi
 lipo -thin "$foreign" helper -output Vendor/fsearch
 FSEARCH_HOST_ONLY=1 expect_rebuild "host-only mode rejects a foreign architecture"
 
+# A library can have both architectures and the executable bit set.
+clang -arch arm64 -arch x86_64 -dynamiclib fixture.c -o Vendor/fsearch
+chmod +x Vendor/fsearch
+expect_invalid "an executable-marked dynamic library"
+FSEARCH_HOST_ONLY=1 expect_rebuild "host-only mode rejects a library"
+lipo -thin "$foreign" Vendor/fsearch -output library
+lipo helper -replace "$foreign" library -output Vendor/fsearch
+expect_invalid "a helper with a non-executable foreign slice"
+FSEARCH_HOST_ONLY=1 /bin/bash scripts/build-daemon.sh --check
+
 cp helper Vendor/fsearch
 printf 'preserve me\n' > external
 ln -s external embedded
 if /bin/bash scripts/build-daemon.sh --embed embedded >out 2>&1 || [ "$(cat external)" != "preserve me" ]; then
   fail "embedding must not overwrite a symlink target"
+fi
+if /bin/bash scripts/build-daemon.sh --snapshot embedded >out 2>&1 || [ "$(cat external)" != "preserve me" ]; then
+  fail "snapshotting must not overwrite a symlink target"
 fi
 echo "ok   symlinked embed destination is preserved"

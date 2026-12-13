@@ -3,11 +3,12 @@
 # in Vendor/fsearch.rev. Universal (arm64 + x86_64) by default; pass --host-only
 # (or FSEARCH_HOST_ONLY=1) to compile only the current Mac's architecture.
 #
-# Usage: scripts/build-daemon.sh [--host-only | --if-needed | --check | --embed FILE]
-# FSEARCH_REPO / FSEARCH_REV override the pin. --check and --embed never build.
-# Prerequisites: git, rustup and cargo, lipo (Xcode), lockf (macOS). Needs network access to clone.
+# Usage: scripts/build-daemon.sh [--host-only | --if-needed | --check | --embed FILE | --snapshot FILE]
+# --embed requires both slices. --snapshot needs only the host slice and prints its revision.
+# FSEARCH_REPO / FSEARCH_REV override the pin. Only the build modes and --if-needed fetch.
+# Prerequisites: git, rustup and cargo, lipo and otool (Xcode), lockf (macOS).
 #
-# It builds in a temp directory and writes to Vendor/ or the Xcode embed destination.
+# It builds in a temp directory and writes to Vendor/ or the requested copy destination.
 # It never touches the real index, LaunchAgents or ~/.local/bin.
 # Exit codes: 0 on success; non-zero (from set -e) if any step fails.
 set -euo pipefail
@@ -17,6 +18,7 @@ case "${1:-}" in
   --host-only) HOST_ONLY=1; shift ;;
   --if-needed|--check) MODE=$1; shift ;;
   --embed) MODE=$1; DEST=${2:?--embed needs a destination}; HOST_ONLY=0; shift 2 ;;
+  --snapshot) MODE=$1; DEST=${2:?--snapshot needs a destination}; HOST_ONLY=1; shift 2 ;;
   "") ;;
   *) echo "build-daemon: unknown option $1" >&2; exit 2 ;;
 esac
@@ -55,7 +57,13 @@ lock_vendor() {
 }
 
 usable_binary() {
-  [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ] && lipo "$1" -verify_arch "${ARCHS[@]}" 2>/dev/null
+  local arch
+  [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ] && lipo "$1" -verify_arch "${ARCHS[@]}" 2>/dev/null || return 1
+  # lipo also accepts object files and libraries. Each required slice must be MH_EXECUTE.
+  for arch in "${ARCHS[@]}"; do
+    otool -arch "$arch" -hv "$1" 2>/dev/null |
+      awk '$1 == "MH_MAGIC_64" { count++; type = $5 } END { exit (count != 1 || type != "EXECUTE") }' || return 1
+  done
 }
 
 check_paths
@@ -64,10 +72,11 @@ if [ "$MODE" != build ]; then
     {
       lock_vendor
       if [ -f "$BIN.rev" ] && [ "$(cat "$BIN.rev")" = "$REV" ] && usable_binary "$BIN"; then
-        # Keep the validated helper stable until Xcode has its own copy.
-        if [ "$MODE" = --embed ]; then
+        # Keep the validated helper stable until the consumer has its own copy.
+        if [ "$MODE" = --embed ] || [ "$MODE" = --snapshot ]; then
           check_file "$DEST"
-          cp "$BIN" "$DEST"
+          cp -p "$BIN" "$DEST"
+          if [ "$MODE" = --snapshot ]; then printf '%s\n' "$REV"; fi
         fi
         exit 0
       fi
@@ -79,9 +88,10 @@ if [ "$MODE" != build ]; then
   fi
   echo "Building Vendor/fsearch for $REV"
 fi
-# The physical path (/private/var/..., not the /var/... symlink mktemp returns): cargo sees
-# the physical one, and --remap-path-prefix below must match it to keep it out of the binary.
-WORK=$(cd "$(mktemp -d)" && pwd -P)
+# Check mktemp separately. Bash accepts cd "", which would arm cleanup on the checkout.
+WORK=$(mktemp -d) || exit 1
+# Cargo sees the physical path, so --remap-path-prefix must use it too.
+WORK=$(CDPATH='' cd -- "${WORK:?mktemp returned no directory}" && pwd -P)
 # The clone and target builds are large; remove them however the script ends.
 trap 'rm -rf "$WORK"' EXIT
 # Fetch the exact commit retained by the fork's app-pin-2026-12-13 tag.
