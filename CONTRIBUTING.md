@@ -32,7 +32,9 @@ From the repository root:
 make build    # check the daemon, generate the project, then build the Debug app
 ```
 
-Make targets that use the daemon compare `Vendor/fsearch.rev` with the full commit in `scripts/build-daemon.sh`. They rebuild the helper if it is missing, unusable or out of date. A matching helper needs no fetch. Use `make daemon` to force a rebuild. If you set `FSEARCH_REV` to test a different commit, keep it set for the build and tests.
+Make compares `Vendor/fsearch.rev` with the full commit in `scripts/build-daemon.sh` and checks the helper's architectures. A matching helper works offline. Make rebuilds a missing, unusable or stale helper. Use `make daemon` to force a rebuild. Keep `Vendor/`, the helper and its marker free of symlinks. Builds lock the directory while installing the pair and while Xcode checks and copies it.
+
+App builds need both arm64 and x86_64. For `make test`, `make coverage-kit` and `make bench`, you can opt into a native helper with `FSEARCH_HOST_ONLY=1`. Set `FSEARCH_REV` to a full commit to test an override and keep it set for Make builds and tests. For a direct Xcode build, pass `FSEARCH_REV="$FSEARCH_REV"` as an argument to `xcodebuild`.
 
 Or run the raw commands:
 
@@ -156,7 +158,7 @@ Use the issue templates. For a bug, include the Index Details output from debug 
 |---|---|
 | A Rust error about a missing target when you build the daemon | Run `rustup target add aarch64-apple-darwin x86_64-apple-darwin`, or `make install`. |
 | `xcodegen: command not found` | Run `scripts/install-xcodegen.sh ~/.local/share/xcodegen` and add the `bin` folder it prints to your `PATH`, or `brew install xcodegen`. |
-| Xcode rejects `Vendor/fsearch` in the embed phase | Xcode only checks the helper. Run `make daemon` to refresh it, then build again. |
+| Xcode rejects `Vendor/fsearch` in the embed phase | Check for symlinks in the cache. Run `make daemon` to rebuild both architectures, then build again. |
 | Swift 6 strict-concurrency errors | Fix the isolation: mark the type `@MainActor` or `Sendable`, or move the work off the main actor. Do not turn the checks down. |
 | A git hook refuses your commit with "secret check" | Remove the key or token from the change. Don't use `--no-verify`; if it's a false positive, fix the pattern in `scripts/hooks/check-secrets.sh`. |
 | Your build lost Full Disk Access after a rebuild | An ad-hoc build is a new app to macOS each time. Turn the entry off and on, or remove and re-add it. See [Running your own build](#running-your-own-build). |

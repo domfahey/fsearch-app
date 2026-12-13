@@ -18,7 +18,7 @@
 set -u -o pipefail
 cd "$(dirname "$0")/.." || exit 1
 export DEVELOPER_DIR=${DEVELOPER_DIR:-$(xcode-select -p)}
-[ -x Vendor/fsearch ] || { echo "ui-smoke: Vendor/fsearch missing (run scripts/build-daemon.sh)" >&2; exit 1; }
+FSEARCH_HOST_ONLY=0 /bin/bash scripts/build-daemon.sh --check || exit 1
 [ -d FSearch.xcodeproj ] || { echo "ui-smoke: FSearch.xcodeproj missing (run scripts/generate-project.sh)" >&2; exit 1; }
 H="" LOG="" DP=""
 # Stop the daemon (TERM, then KILL after ~5 s), then delete the temp HOME.
@@ -79,7 +79,8 @@ for _ in $(seq 50); do [ -S "$SOCK" ] && break; kill -0 "$DP" 2>/dev/null || bre
 # TEST_RUNNER_* reach the test process without the prefix. UI_REQUIRED makes a
 # missing socket a failure instead of a skip.
 TEST_RUNNER_FSEARCH_SOCKET="$SOCK" TEST_RUNNER_FSEARCH_UI_REQUIRED=1 \
-  xcodebuild test -project FSearch.xcodeproj -scheme FSearch -derivedDataPath build -only-testing:"${UI_ONLY:-AppUITests}" "$@" > "$LOG" 2>&1
+  xcodebuild test -project FSearch.xcodeproj -scheme FSearch -derivedDataPath build \
+    ${FSEARCH_REV:+"FSEARCH_REV=$FSEARCH_REV"} -only-testing:"${UI_ONLY:-AppUITests}" "$@" > "$LOG" 2>&1
 rc=$?
 [ -n "${UI_LOG:-}" ] && cp "$LOG" "$UI_LOG"   # keep the full xcodebuild log
 grep -E "error:|\*\* TEST|Test Case '.*' (passed|failed|skipped)" "$LOG" | sort -u | cut -c1-400

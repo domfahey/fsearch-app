@@ -104,9 +104,9 @@ if [ "$PHASE" != sign ]; then
   # CI builds the daemon before it imports the signing keychain and sets FSEARCH_PREBUILT=1,
   # so third-party build scripts never run while the Developer ID key is unlocked.
   if [ "${FSEARCH_PREBUILT:-}" = 1 ]; then
-    [ -x Vendor/fsearch ] || fail "FSEARCH_PREBUILT=1 but Vendor/fsearch is missing (run scripts/build-daemon.sh first)"
+    FSEARCH_HOST_ONLY=0 /bin/bash scripts/build-daemon.sh --check
   else
-    scripts/build-daemon.sh
+    FSEARCH_HOST_ONLY=0 /bin/bash scripts/build-daemon.sh
   fi
   # CI generates the project and resolves the packages in steps of their own and sets
   # FSEARCH_PROJECT_READY=1; the archive below then fetches nothing new.
@@ -123,6 +123,7 @@ if [ "$PHASE" != sign ]; then
   # by hand. That keeps team/profile settings out of the project and makes this
   # script the single place that decides how every nested binary is signed.
   /usr/bin/xcodebuild -project FSearch.xcodeproj -scheme FSearch -configuration Release \
+    ${FSEARCH_REV:+"FSEARCH_REV=$FSEARCH_REV"} \
     -archivePath "$OUT/FSearch.xcarchive" -derivedDataPath "$DERIVED" -onlyUsePackageVersionsFromResolvedFile \
     MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
     CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO archive

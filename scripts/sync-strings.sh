@@ -71,6 +71,7 @@ ARCH=$(uname -m)
 scripts/generate-project.sh >/dev/null
 echo "== Extracting localization strings (FSearch + FSearchKit)"
 xcodebuild -project FSearch.xcodeproj -scheme FSearch -configuration Debug \
+  ${FSEARCH_REV:+"FSEARCH_REV=$FSEARCH_REV"} \
   -onlyUsePackageVersionsFromResolvedFile -clonedSourcePackagesDirPath build/SourcePackages \
   -derivedDataPath "$OUT" -destination "platform=macOS,arch=$ARCH" \
   SWIFT_EMIT_LOC_STRINGS=YES CODE_SIGN_IDENTITY=- build > "$OUT.log" 2>&1 \
