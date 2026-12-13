@@ -127,6 +127,8 @@ jobs:
           scripts/test-check-strings.sh >/dev/null
       - name: Syntax-check shell scripts
         run: for f in scripts/*.sh scripts/hooks/*; do bash -n "$f"; done
+      - name: Check local daemon rebuilds
+        run: scripts/test-daemon-pin.sh
       - name: Verify appcast signing guardrails
         run: scripts/test-appcast-verify.sh
       - name: Install actionlint and shellcheck (pinned, checksum-verified)

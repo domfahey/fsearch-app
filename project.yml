@@ -47,7 +47,7 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -e
-          test -x "$SRCROOT/Vendor/fsearch" || { echo "error: run scripts/build-daemon.sh"; exit 1; }
+          /bin/bash "$SRCROOT/scripts/build-daemon.sh" --check
           mkdir -p "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers" "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"
           cp "$SRCROOT/Vendor/fsearch" "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/fsearch"
           cp "$SRCROOT/App/Resources/LaunchAgent.plist" "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents/com.domfahey.fsearch.daemon.plist"

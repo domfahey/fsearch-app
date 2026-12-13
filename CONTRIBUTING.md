@@ -17,7 +17,7 @@ Never commit keys, certificates, provisioning profiles, notary API keys or the S
 - **Rust** through [rustup](https://rustup.rs), with both macOS targets: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 - **XcodeGen**: `scripts/install-xcodegen.sh ~/.local/share/xcodegen` installs the pinned, checksum-verified release that CI uses (it empties that folder first) and prints its `bin` folder; add that folder to your `PATH`. `brew install xcodegen` also works, but its version floats. `make install` runs it only if `xcodegen` is missing.
 - **python3**, which `scripts/check-links.sh` and `scripts/check-strings.sh` use (`make doctor` checks it). macOS and Xcode's command-line tools provide it.
-- **Network access** the first time you build the daemon. `scripts/build-daemon.sh` clones the pinned fsearch commit from GitHub.
+- **Network access** when building or updating the daemon. `scripts/build-daemon.sh` fetches the pinned fsearch commit from GitHub.
 - Optional: `shellcheck` and `actionlint`. `make lint` skips them with a message when they are missing. CI runs both. `OPTIONAL=1 make install` installs both with Homebrew.
 
 Run `make doctor` to check all of this. Run `make install` to install the developer tools and git hooks, and finish with `make doctor`. It does not install the app, and it does not build the daemon, so `make doctor` stays red until you run `make daemon`.
@@ -26,12 +26,13 @@ Run `make help` to list the developer tasks used below.
 
 ## Build
 
-From the repository root, build the pinned fsearch daemon once, then build the app:
+From the repository root:
 
 ```sh
-make daemon   # scripts/build-daemon.sh
-make build    # generate the project (pinned packages), then the Debug build (the same as CI)
+make build    # check the daemon, generate the project, then build the Debug app
 ```
+
+Make targets that use the daemon compare `Vendor/fsearch.rev` with the full commit in `scripts/build-daemon.sh`. They rebuild the helper if it is missing, unusable or out of date. A matching helper needs no fetch. Use `make daemon` to force a rebuild. If you set `FSEARCH_REV` to test a different commit, keep it set for the build and tests.
 
 Or run the raw commands:
 
@@ -83,7 +84,7 @@ Two modes keep tests away from your real setup. **Test mode** starts when you pa
 | Install developer prerequisites (not the app) | `make install` | `brew install xcodegen`, `rustup target add aarch64-apple-darwin x86_64-apple-darwin`, `make hooks` |
 | Remove build outputs / also the daemon and generated project | `make clean` / `make distclean` | |
 
-- `make test` needs `Vendor/fsearch` from `make daemon`, and builds it if it is missing.
+- `make test` checks the daemon revision before running Swift tests. A direct `swift test` skips that Make step.
 - `make lint` ends with `lint: ok` when everything passes. Most checks print nothing of their own on success, while `scripts/check-links.sh` prints its Markdown file count. `check-links.sh` checks that every relative Markdown link and anchor resolves. CI runs it, so run it when you edit docs.
 
 - [`.github/workflows/deps.yml`](.github/workflows/deps.yml) scans the dependencies in CI. It runs `cargo-deny` on the daemon's crates (policy in [`.github/cargo-deny.toml`](.github/cargo-deny.toml): advisories, yanked crates, sources and bans) and `osv-scanner` on the daemon's `Cargo.lock` and `Package.resolved`. It runs on pull requests, on pushes to `main` and weekly. It reads lockfiles only and builds nothing. If it flags a crate, bump the pin or, with a reason, add an exception to `cargo-deny.toml` in the same pull request.
@@ -155,7 +156,7 @@ Use the issue templates. For a bug, include the Index Details output from debug 
 |---|---|
 | A Rust error about a missing target when you build the daemon | Run `rustup target add aarch64-apple-darwin x86_64-apple-darwin`, or `make install`. |
 | `xcodegen: command not found` | Run `scripts/install-xcodegen.sh ~/.local/share/xcodegen` and add the `bin` folder it prints to your `PATH`, or `brew install xcodegen`. |
-| The Xcode build fails in the embed phase and tells you to run `scripts/build-daemon.sh` | `Vendor/fsearch` is missing. Run `make daemon`. |
+| Xcode rejects `Vendor/fsearch` in the embed phase | Xcode only checks the helper. Run `make daemon` to refresh it, then build again. |
 | Swift 6 strict-concurrency errors | Fix the isolation: mark the type `@MainActor` or `Sendable`, or move the work off the main actor. Do not turn the checks down. |
 | A git hook refuses your commit with "secret check" | Remove the key or token from the change. Don't use `--no-verify`; if it's a false positive, fix the pattern in `scripts/hooks/check-secrets.sh`. |
 | Your build lost Full Disk Access after a rebuild | An ad-hoc build is a new app to macOS each time. Turn the entry off and on, or remove and re-add it. See [Running your own build](#running-your-own-build). |

@@ -3,7 +3,8 @@
 # in Vendor/fsearch.rev. Universal (arm64 + x86_64) by default; pass --host-only
 # (or FSEARCH_HOST_ONLY=1) to compile only the current Mac's architecture.
 #
-# Usage: scripts/build-daemon.sh [--host-only]  (FSEARCH_REPO / FSEARCH_REV override the pin)
+# Usage: scripts/build-daemon.sh [--host-only | --if-needed | --check]
+# FSEARCH_REPO / FSEARCH_REV override the pin. --check never fetches or builds.
 # Prerequisites: git, rustup and cargo, lipo (Xcode, for universal). Needs network access to clone.
 #
 # It builds in a temp directory and writes only to Vendor/. It never touches the
@@ -11,15 +12,35 @@
 # Exit codes: 0 on success; non-zero (from set -e) if any step fails.
 set -euo pipefail
 HOST_ONLY=${FSEARCH_HOST_ONLY:-0}
+MODE=build
 case "${1:-}" in
   --host-only) HOST_ONLY=1; shift ;;
+  --if-needed|--check) MODE=$1; shift ;;
   "") ;;
-  *) echo "build-daemon: unknown option $1 (usage: scripts/build-daemon.sh [--host-only])" >&2; exit 2 ;;
+  *) echo "build-daemon: unknown option $1 (usage: scripts/build-daemon.sh [--host-only | --if-needed | --check])" >&2; exit 2 ;;
 esac
 [ $# -eq 0 ] || { echo "build-daemon: unexpected arguments: $*" >&2; exit 2; }
 REPO=${FSEARCH_REPO:-https://github.com/domfahey/fsearch.git}
 REV=${FSEARCH_REV:-d8c2ae6a321f7f776157ce5de35cfb9fe1773300}   # domfahey/fsearch fork with ba100f4, integration tests and the Serde fixes (ADR 0013)
+[[ "$REV" =~ ^[0-9a-f]{40}$ ]] || { echo "build-daemon: expected a full commit SHA" >&2; exit 1; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BIN="$ROOT/Vendor/fsearch"
+if [ "$MODE" != build ]; then
+  if [ -f "$BIN" ] && [ -s "$BIN" ] && [ -x "$BIN" ] &&
+    [ -f "$BIN.rev" ] && [ "$(cat "$BIN.rev")" = "$REV" ]; then
+    exit 0
+  fi
+  if [ "$MODE" = --check ]; then
+    echo "error: Vendor/fsearch is missing, unusable or does not match $REV (run make daemon)" >&2
+    exit 1
+  fi
+  echo "Building Vendor/fsearch for $REV"
+fi
+# A local override may point at a separately installed CLI. Never write through it.
+if [ -L "$ROOT/Vendor" ] || [ -L "$BIN" ] || [ -L "$BIN.rev" ] || [ -d "$BIN" ]; then
+  echo "build-daemon: refusing to overwrite a symlink or directory in Vendor/" >&2
+  exit 1
+fi
 # The physical path (/private/var/..., not the /var/... symlink mktemp returns): cargo sees
 # the physical one, and --remap-path-prefix below must match it to keep it out of the binary.
 WORK=$(cd "$(mktemp -d)" && pwd -P)
@@ -56,13 +77,17 @@ export SOURCE_DATE_EPOCH
 for t in "${TARGETS[@]}"; do
   (cd "$WORK/fsearch" && cargo build --release --locked --quiet --target "$t")
 done
-mkdir -p "$ROOT/Vendor"
 if [ "${#TARGETS[@]}" -eq 1 ]; then
-  cp "$WORK/fsearch/target/${TARGETS[0]}/release/fsearch" "$ROOT/Vendor/fsearch"
+  built="$WORK/fsearch/target/${TARGETS[0]}/release/fsearch"
 else
-  lipo -create -output "$ROOT/Vendor/fsearch" \
+  built="$WORK/fsearch-universal"
+  lipo -create -output "$built" \
     "$WORK/fsearch/target/aarch64-apple-darwin/release/fsearch" \
     "$WORK/fsearch/target/x86_64-apple-darwin/release/fsearch"
 fi
-echo "$REV" > "$ROOT/Vendor/fsearch.rev"
-lipo -info "$ROOT/Vendor/fsearch"
+lipo -info "$built"
+mkdir -p "$ROOT/Vendor"
+# A failed or interrupted replacement must not leave a valid-looking old marker.
+rm -f "$BIN.rev"
+mv -f "$built" "$BIN"
+echo "$REV" > "$BIN.rev"

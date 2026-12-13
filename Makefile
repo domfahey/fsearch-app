@@ -88,10 +88,8 @@ doctor: ## Check developer prerequisites; non-zero if a required one is missing
 		archs=$$(lipo -archs Vendor/fsearch 2>/dev/null || true); \
 		if printf '%s\n' "$$archs" | grep -q arm64 && printf '%s\n' "$$archs" | grep -q x86_64; then ok "Vendor/fsearch universal ($$archs)"; \
 		else bad "Vendor/fsearch is not universal ($${archs:-unreadable})" "make daemon"; fi; \
-		want=$$(grep -m1 '^REV=' scripts/build-daemon.sh | grep -o '[0-9a-f]\{40\}' || true); \
-		have=$$(cat Vendor/fsearch.rev 2>/dev/null || true); \
-		if [ -z "$$have" ]; then bad "Vendor/fsearch.rev missing (cannot confirm the pinned revision)" "make daemon"; \
-		elif [ -n "$$want" ]; then case "$$want" in "$$have"*) ;; *) bad "Vendor/fsearch is not the pinned revision" "make daemon" ;; esac; fi; \
+		if $(SHELL) scripts/build-daemon.sh --check 2>/dev/null; then ok "Vendor/fsearch matches the requested revision"; \
+		else bad "Vendor/fsearch.rev missing or does not match the requested revision" "make daemon"; fi; \
 	else bad "Vendor/fsearch not built" "make daemon"; fi; \
 	opt shellcheck "brew install shellcheck"; \
 	opt actionlint "brew install actionlint"; \
@@ -99,11 +97,13 @@ doctor: ## Check developer prerequisites; non-zero if a required one is missing
 	if [ $$fail -eq 0 ]; then echo "All required prerequisites present."; else echo "Missing required prerequisites; see fixes above." >&2; fi; \
 	exit $$fail
 
+# An ignored helper can survive a pin change or a branch switch in either direction.
+.PHONY: Vendor/fsearch
 Vendor/fsearch:
-	scripts/build-daemon.sh
+	$(Q)$(SHELL) scripts/build-daemon.sh --if-needed
 
 daemon: ## Rebuild the universal fsearch daemon into Vendor/ (pinned revision)
-	scripts/build-daemon.sh
+	$(SHELL) scripts/build-daemon.sh
 
 project: ## Generate FSearch.xcodeproj with XcodeGen
 	$(Q)scripts/generate-project.sh
@@ -111,7 +111,7 @@ project: ## Generate FSearch.xcodeproj with XcodeGen
 build: Vendor/fsearch project ## Build the universal Debug app (same as CI)
 	$(Q)$(XCODEBUILD) build
 
-test: Vendor/fsearch ## Run FSearchKit tests (builds Vendor/fsearch if missing)
+test: Vendor/fsearch ## Run FSearchKit tests (builds Vendor/fsearch if missing or stale)
 	$(Q)cd Packages/FSearchKit && swift test
 
 apptest: Vendor/fsearch project ## Run the app unit tests (AppTests) and report their coverage
@@ -142,6 +142,7 @@ lint: ## Lint swift-format (LINT_FORMAT=0 skips), links, strings, credits, appca
 	$(Q)scripts/check-strings.sh
 	$(Q)scripts/test-check-strings.sh >/dev/null
 	$(Q)scripts/gen-credits.sh --check
+	$(Q)$(SHELL) scripts/test-daemon-pin.sh
 	$(Q)scripts/test-appcast-verify.sh >/dev/null
 	$(Q)set -euo pipefail; for f in scripts/*.sh scripts/hooks/*; do bash -n "$$f"; done
 	$(Q)if command -v shellcheck >/dev/null; then shellcheck -S warning scripts/*.sh scripts/hooks/*; \
