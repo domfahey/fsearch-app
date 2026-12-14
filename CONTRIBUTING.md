@@ -77,7 +77,7 @@ Two modes keep tests away from your real setup. **Test mode** starts when you pa
 
 | Task | Command | Raw equivalent |
 |---|---|---|
-| Lint (swift-format, links, 8-locale strings, credits, appcast checks, shell scripts, workflows) | `make lint` | see the `lint` target in the [Makefile](Makefile) |
+| Lint (swift-format, links, 8-locale strings, credits, daemon pin checks, appcast checks, shell scripts, workflows) | `make lint` | see the `lint` target in the [Makefile](Makefile) |
 | Warnings as errors | `make type` | `swift build --build-tests -Xswiftc -warnings-as-errors` and `swift build --product FSearchBench -Xswiftc -warnings-as-errors` in the package, plus a warnings check of the app build |
 | Lint, type and test together | `make check` | |
 | Lint, type, test and both 95% coverage gates (excludes `bench`) | `make ci` | |
