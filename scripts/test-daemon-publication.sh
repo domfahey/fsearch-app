@@ -163,14 +163,47 @@ swift() {
 xcodebuild() { echo stub; }
 export -f swift xcodebuild
 ln -s Vendor/fsearch cache-alias
-for override in "" "$bin" cache-alias; do
+for override in "" "$bin" cache-alias cache-hardlink; do
   FSEARCH_REV=$FIRST_REV /bin/bash "$build" --if-needed > bench-setup.log 2>&1 || fail "bench setup failed"
+  if [ "$override" = cache-hardlink ]; then ln "$bin" cache-hardlink; fi
   cp "$bin" expected
   BENCH_MACHINE=stub FSEARCH_DAEMON=$override FSEARCH_REV=$FIRST_REV /bin/bash "$TEST_DIR/scripts/bench.sh" > bench.log 2>&1 ||
     fail "Bench lost the requested daemon or revision during the Swift build (override: $override)"
   verify_pair "$SECOND_REV"
 done
 echo "ok   Bench keeps its validated daemon and revision while Swift builds"
+
+expect_inconsistent_override() (
+  swift() { echo "unexpected Swift build" >&2; return 1; }
+  export -f swift
+  if BENCH_MACHINE=stub FSEARCH_DAEMON=$1 /bin/bash scripts/bench.sh > bench.log 2>&1 ||
+    ! grep -q 'could not copy FSEARCH_DAEMON and its revision consistently' bench.log ||
+    grep -q 'unexpected Swift build' bench.log; then
+    fail "Bench should reject $2 before compiling"
+  fi
+  echo "ok   Bench rejects $2"
+)
+
+# Aliases to this checkout's own helper take the pinned snapshot path.
+cp() {
+  command cp "$@" || return 1
+  ln -sfn expected "$TEST_DIR/cache-alias"
+}
+export -f cp
+FSEARCH_REV=$SECOND_REV expect_inconsistent_override cache-alias "a local cache alias retargeted during the snapshot"
+[ cache-alias -ef expected ] || fail "the local cache alias did not switch targets"
+unset -f cp
+
+# A hard link can diverge from the cache without changing its resolved path.
+ln "$bin" detached-link
+cp() {
+  command cp "$@" || return 1
+  ln -f "$TEST_DIR/expected" "$TEST_DIR/detached-link"
+}
+export -f cp
+FSEARCH_REV=$SECOND_REV expect_inconsistent_override detached-link "a hard link detached from the local cache during the snapshot"
+[ detached-link -ef expected ] || fail "the hard link did not detach from the cache"
+unset -f cp
 
 # A missing override must fail before Swift builds. Otherwise the path could
 # appear during compilation and be measured with the old marker.
@@ -238,17 +271,6 @@ for override in "$other_vendor/fsearch" "second link" "$TEST_DIR/custom tools/cu
 done
 echo "ok   Bench keeps each custom daemon and revision while Swift builds and during retries"
 
-swift() { echo "unexpected Swift build" >&2; return 1; }
-export -f swift
-expect_inconsistent_override() {
-  if BENCH_MACHINE=stub FSEARCH_DAEMON=$1 /bin/bash scripts/bench.sh > bench.log 2>&1 ||
-    ! grep -q 'could not copy FSEARCH_DAEMON and its revision consistently' bench.log ||
-    grep -q 'unexpected Swift build' bench.log; then
-    fail "Bench should reject $2 before compiling"
-  fi
-  echo "ok   Bench rejects $2"
-}
-
 # The second checkout now has the newer executable. Simulate an interrupted
 # older publisher leaving both the original revision and checksum behind.
 echo "$FIRST_REV" > "$other_vendor/fsearch.rev"
@@ -266,10 +288,38 @@ export -f cp
 expect_inconsistent_override "$override_target" "a custom daemon replaced during the copy"
 unset -f cp
 
+# A stable symlink reads its revision marker from beside the supplied alias.
 swift() {
   if [ "${4:-}" = --show-bin-path ]; then echo "$TEST_DIR"; fi
 }
 export -f swift
+mkdir -p "$TEST_DIR/alias-input" "$TEST_DIR/alias-targets"
+cp expected "$TEST_DIR/alias-targets/old"
+ln "$TEST_DIR/alias-targets/old" "$TEST_DIR/alias-targets/new"
+chmod +x "$TEST_DIR/alias-targets/old"
+ln -s "$TEST_DIR/alias-targets/old" "$TEST_DIR/alias-input/daemon"
+echo "$FIRST_REV" > "$TEST_DIR/alias-input/fsearch.rev"
+BENCH_MACHINE=stub FSEARCH_DAEMON="$TEST_DIR/alias-input/daemon" EXPECTED_REV=$FIRST_REV \
+  /bin/bash scripts/bench.sh > bench.log 2>&1 || fail "Bench rejected a stable symlink with a fallback revision marker"
+echo "ok   Bench accepts a stable symlink with a fallback revision marker"
+
+# Retarget a symlink inside cp to a different path hardlinked to the same bytes.
+# The unchanged marker and inode make realpath identity the distinguishing check.
+alias_path="$TEST_DIR/alias-input/daemon"
+cp() {
+  command cp "$@" || return 1
+  if [ "$1" = "$TEST_DIR/alias-targets/old" ]; then
+    rm "$alias_path"
+    ln -s "$TEST_DIR/alias-targets/new" "$alias_path"
+  fi
+}
+export alias_path
+export -f cp
+expect_inconsistent_override "$alias_path" "an alias retargeted during the copy"
+[ -L "$alias_path" ] && [ "$(/bin/realpath "$alias_path")" = "$TEST_DIR/alias-targets/new" ] ||
+  fail "alias retarget fixture did not switch to the replacement helper"
+unset -f cp
+
 : > compare
 cat > run <<'SH'
 set -eu
@@ -282,3 +332,53 @@ SH
 BENCH_MACHINE=stub FSEARCH_DAEMON="$TEST_DIR/absent" /bin/bash scripts/bench.sh --skip-daemon > bench.log 2>&1 ||
   fail "Bench checked the daemon override despite --skip-daemon"
 echo "ok   Bench bypasses daemon selection with --skip-daemon"
+
+# Match FSearchBench's last-filter-wins selection and omitted empty components.
+cat > run <<'SH'
+set -eu
+filter=
+while [ "$#" -gt 0 ]; do
+  case "$1" in --daemon) daemon=$2 ;; --daemon-rev) revision=$2 ;; --filter) filter=$2 ;; esac
+  shift
+done
+[ "$revision" = skipped ] && [ -z "$daemon" ] && [ "$filter" = "$EXPECTED_FILTER" ]
+SH
+expect_bench_without_daemon() {
+  local override=$1 expected_filter=$2
+  shift 2
+  BENCH_MACHINE=stub FSEARCH_DAEMON=$override EXPECTED_FILTER=$expected_filter \
+    /bin/bash scripts/bench.sh "$@" > bench.log 2>&1 ||
+    fail "Bench should skip daemon selection with $*"
+}
+expect_bench_without_daemon "" decode --filter decode
+expect_bench_without_daemon "$TEST_DIR/absent" ',,decode,,window,,' --filter ',,decode,,window,,'
+expect_bench_without_daemon "$TEST_DIR/absent" '*' --filter '*'
+expect_bench_without_daemon "$TEST_DIR/absent" decode --filter daemon.search --filter decode
+expect_bench_without_daemon "$TEST_DIR/absent" daemon.search --filter daemon.search --skip-daemon
+echo "ok   Bench bypasses daemon selection for in-process filters and explicit skips"
+
+expect_bench_with_daemon() {
+  if BENCH_MACHINE=stub FSEARCH_DAEMON="$TEST_DIR/absent" /bin/bash scripts/bench.sh "$@" > bench.log 2>&1 ||
+    ! grep -q 'FSEARCH_DAEMON is missing or not executable' bench.log; then
+    fail "Bench should require a valid daemon with ${*:-no filter}"
+  fi
+}
+expect_bench_with_daemon
+expect_bench_with_daemon --filter ''
+expect_bench_with_daemon --filter ',,,'
+expect_bench_with_daemon --filter d
+expect_bench_with_daemon --filter i
+expect_bench_with_daemon --filter daemon.search
+expect_bench_with_daemon --filter index.build
+expect_bench_with_daemon --filter ',decode,,ind,'
+expect_bench_with_daemon --filter $'decode\n,daemon.search'
+expect_bench_with_daemon --filter decode --filter daemon.search
+echo "ok   Bench requires a valid daemon for default, empty, daemon, index, and mixed filters"
+
+for flag in --filter --samples; do
+  rc=0
+  FSEARCH_DAEMON="$TEST_DIR/absent" /bin/bash scripts/bench.sh "$flag" --skip-daemon > bench.log 2>&1 || rc=$?
+  [ "$rc" = 64 ] && grep -Fq -- "$flag needs a value" bench.log ||
+    fail "Bench should reject a missing $flag value before daemon selection"
+done
+echo "ok   Bench doesn't consume a flag as a filter or sample count"

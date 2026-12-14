@@ -7,7 +7,7 @@
 #   scripts/bench.sh --report-only   run and compare, never fail
 #   scripts/bench.sh --self-test     simulate a 2x slowdown; the check must fail (exit 1)
 #   scripts/bench.sh --skip-daemon   in-process metrics only
-#   scripts/bench.sh --filter a,b    only metrics whose names start with a or b
+#   scripts/bench.sh --filter a,b    metric prefixes (e.g. decode needs no daemon)
 #
 # A metric fails (exit 1) only if its median regresses beyond its tolerance on
 # the run and again on a re-run of just the regressed metrics. If a CPU canary
@@ -25,8 +25,8 @@
 # /tmp/fsb.* directory, which this script removes on exit (and kills the daemon
 # if it is still running).
 #
-# Prerequisites: Xcode's Swift toolchain and, unless --skip-daemon is set, the
-# pinned daemon at Vendor/fsearch or a custom $FSEARCH_DAEMON. It never touches
+# Prerequisites: Xcode's Swift toolchain. Daemon and index metrics also need
+# the pinned Vendor/fsearch or a custom $FSEARCH_DAEMON. It never touches
 # the real index, ~/Library/Application Support/FSearch or the user's LaunchAgents.
 #
 # Exit codes: 0 pass (or report-only, or no baseline for this machine); 1 a
@@ -47,6 +47,7 @@ RESULTS="$ROOT/bench/results"
 # Flags for this script; everything in PASS is forwarded to the benchmark binary.
 RECORD=0 PROVISIONAL=0 REPORT_ONLY=0 SELF_TEST=0 PARTIAL=0 SKIP_DAEMON=0
 PASS=()
+filter=
 while [ $# -gt 0 ]; do
   case "$1" in
     --record) RECORD=1 ;;
@@ -54,17 +55,34 @@ while [ $# -gt 0 ]; do
     --report-only) REPORT_ONLY=1; PASS+=(--report-only) ;;
     --self-test) SELF_TEST=1 ;;
     --skip-daemon) PARTIAL=1; SKIP_DAEMON=1; PASS+=(--skip-daemon) ;;
-    --filter)
-      [ $# -ge 2 ] || { echo "bench.sh: --filter needs a value" >&2; exit 64; }
-      PARTIAL=1; PASS+=("$1" "$2"); shift ;;
-    --samples)
-      [ $# -ge 2 ] || { echo "bench.sh: --samples needs a value" >&2; exit 64; }
+    --filter|--samples)
+      if [ $# -lt 2 ] || [[ "$2" = --* ]]; then
+        echo "bench.sh: $1 needs a value" >&2
+        exit 64
+      fi
+      # FSearchBench uses the last --filter value.
+      if [ "$1" = --filter ]; then PARTIAL=1; filter=$2; fi
       PASS+=("$1" "$2"); shift ;;
     -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "bench.sh: unknown option $1" >&2; exit 64 ;;
   esac
   shift
 done
+
+# Match FSearchBench's daemon selection. Empty comma-separated fields are ignored.
+if [[ "$SKIP_DAEMON" = 0 && -n "${filter//,/}" ]]; then
+  SKIP_DAEMON=1
+  filters=$filter,
+  while [[ -n "$filters" ]]; do
+    prefix=${filters%%,*}
+    filters=${filters#*,}
+    [[ -n "$prefix" ]] || continue
+    if [[ daemon. == "$prefix"* || index. == "$prefix"* || "$prefix" == daemon* || "$prefix" == index* ]]; then
+      SKIP_DAEMON=0
+      break
+    fi
+  done
+fi
 
 # Short path (Unix socket paths max out at 104 bytes), with /tmp resolved to
 # /private/tmp: the daemon content-indexes only under HOME, compared by real path.
@@ -104,11 +122,19 @@ override_rev() {
   printf '%s\n' "$rev"
 }
 
+# A different path can carry a different marker even for the same inode.
+same_target() {
+  local resolved
+  resolved=$(/bin/realpath "$2") && [ "$resolved" = "$1" ]
+}
+
 copy_override() {
   local source=$1 original=$2 before after rev after_rev
   # Include inode and subsecond timestamps to detect replacement and in-place writes.
   local stat_format='%d:%i:%p:%z:%.9Fm:%.9Fc'
   [ ! -L "$source" ] && [ -f "$source" ] && [ -x "$source" ] || return 1
+  # The alias may have moved while we waited for the other checkout's lock.
+  same_target "$source" "$original" || return 1
   before=$(/usr/bin/stat -L -f "$stat_format" "$source") || return 1
   rev=$(override_rev "$source" "$original") || return 1
   cp "$source" "$WORK/fsearch" || return 1
@@ -119,8 +145,21 @@ copy_override() {
   printf '%s\n' "$rev"
 }
 
+snapshot_pinned() {
+  /bin/bash "$ROOT/scripts/build-daemon.sh" --snapshot "$WORK/fsearch"
+}
+
 snapshot_override() {
   local rev digest
+  if [ "$1" = "$ROOT/Vendor/fsearch" ]; then
+    snapshot_pinned
+    return
+  elif [ "$1" -ef "$ROOT/Vendor/fsearch" ]; then
+    # Publishing a new cache entry can detach a hard link while we wait.
+    snapshot_pinned || return 1
+    [ -f "$1" ] && [ -x "$1" ] && cmp -s "$1" "$WORK/fsearch"
+    return
+  fi
   case "$1" in
     */Vendor/fsearch)
       # Share the publisher's directory lock, even in a different checkout.
@@ -142,22 +181,23 @@ snapshot_override() {
   esac
 }
 
-DAEMON=${FSEARCH_DAEMON:-}
 if [ "$SKIP_DAEMON" = 1 ]; then
+  DAEMON=
   REV=skipped
 else
-  if [ -n "$DAEMON" ]; then
+  DAEMON=${FSEARCH_DAEMON:-}
+  if [ -z "$DAEMON" ]; then
+    REV=$(snapshot_pinned)
+  else
     case "$DAEMON" in /*) ;; *) DAEMON="$PWD/$DAEMON" ;; esac
     if [ ! -f "$DAEMON" ] || [ ! -x "$DAEMON" ] || ! SOURCE=$(/bin/realpath "$DAEMON"); then
       echo "bench: FSEARCH_DAEMON is missing or not executable: $DAEMON" >&2
       exit 1
     fi
-  fi
-  if [ -z "$DAEMON" ] || [ "$SOURCE" = "$ROOT/Vendor/fsearch" ] || [ "$SOURCE" -ef "$ROOT/Vendor/fsearch" ]; then
-    REV=$(/bin/bash "$ROOT/scripts/build-daemon.sh" --snapshot "$WORK/fsearch")
-  elif ! REV=$(snapshot_override "$SOURCE" "$DAEMON"); then
-    echo "bench: could not copy FSEARCH_DAEMON and its revision consistently: $DAEMON" >&2
-    exit 1
+    if ! REV=$(snapshot_override "$SOURCE" "$DAEMON") || ! same_target "$SOURCE" "$DAEMON"; then
+      echo "bench: could not copy FSEARCH_DAEMON and its revision consistently: $DAEMON" >&2
+      exit 1
+    fi
   fi
   DAEMON="$WORK/fsearch"
 fi

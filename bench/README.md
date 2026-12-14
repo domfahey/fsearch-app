@@ -12,6 +12,7 @@ scripts/bench.sh --record          # run + rewrite this machine's baseline entry
 scripts/bench.sh --record --provisional   # same, marked provisional (noisy machine)
 scripts/bench.sh --self-test       # simulate a 2x slowdown: must exit 1
 scripts/bench.sh --skip-daemon     # in-process metrics only (no Vendor/fsearch needed)
+scripts/bench.sh --filter decode   # decode metrics only (no daemon needed)
 scripts/bench.sh --filter daemon.grep,decode   # metrics whose names start with these
 scripts/bench.sh --report-only     # compare, but never fail
 ```
@@ -52,14 +53,18 @@ Times are per operation (stored in ns, shown as ns/µs/ms).
 | `daemon.status` | real daemon `status` round trip |
 | `canary.cpu`, `canary.parallel` | fixed integer loop on one thread / on every core: machine-load detectors, never counted as regressions |
 
-Before building the benchmark, `scripts/bench.sh` checks the requested revision
-and host architecture, then copies `Vendor/fsearch` while holding the cache lock.
+When a run includes daemon or index metrics, `scripts/bench.sh` checks the
+requested revision and host architecture, then copies `Vendor/fsearch` while
+holding the cache lock. A filter such as `decode,window` skips the helper
+entirely. A short prefix such as `d` also matches `daemon.*` and needs a helper.
+Use `--skip-daemon` to exclude daemon and index metrics from any run.
+
 Set `FSEARCH_DAEMON` to an existing executable to benchmark a custom helper.
 The script resolves symlinks and copies the executable before building
-`FSearchBench`. For a `Vendor/fsearch` in another checkout, it takes that
-checkout's cache lock and verifies the checksum when present. Every run
-and retry uses the same private copy. Use
-`--skip-daemon` to run without a helper.
+`FSearchBench`. A hard link to the local cache must still match the pinned
+copy after the script acquires the lock. For a `Vendor/fsearch` in another
+checkout, it takes that checkout's cache lock and verifies the checksum when
+present. Every run and retry uses the same private copy.
 
 The daemon metrics run `fsearch serve` with a temporary `HOME` and
 `FSEARCH_ROOT=$HOME/root` under a fresh `/tmp/fsb.*` directory
@@ -79,9 +84,10 @@ daemon revision and the 1-minute load average at start. The default revision
 comes from the checked copy. For a custom binary the script reads `fsearch.rev`
 beside the resolved executable, or beside the supplied path, while taking
 the copy. Without a marker it reports the build script's pin with a `pin:`
-prefix. If the executable or its reported revision changes during copying,
-the script stops before compiling. A run with `--skip-daemon` reports
-`skipped`.
+prefix. If the supplied symlink changes targets while the script waits for
+the lock or copies the executable, the script stops before compiling. It
+also stops if the executable or its reported revision changes during the
+copy. Runs that skip the helper report `skipped`.
 
 ## Regression check
 
