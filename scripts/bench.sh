@@ -37,8 +37,9 @@
 # -e and pipefail stop at the first failing step; the places that expect a
 # non-zero status (compare, the benchmark run) capture it with `|| rc=$?`.
 set -euo pipefail
+unset CDPATH
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 PKG="$ROOT/Packages/FSearchKit"
 BASELINE="$ROOT/bench/baseline.json"
 RESULTS="$ROOT/bench/results"
@@ -88,36 +89,77 @@ trap cleanup EXIT
 # Turn Ctrl-C and TERM into a normal exit so the EXIT trap above still runs.
 trap 'exit 130' INT TERM
 
-# Explicit overrides can have a marker beside the binary or its symlink target.
+# Prefer the marker at the resolved binary, with the override's directory as fallback.
 override_rev() {
-  local rev="" dir target
-  dir=$(cd "$(dirname "$DAEMON")" 2>/dev/null && pwd -P || true)
-  if [ -L "$DAEMON" ]; then
-    target=$(readlink "$DAEMON")
-    case "$target" in /*) ;; *) target="$dir/$target" ;; esac
-    [ -f "$(dirname "$target")/fsearch.rev" ] && rev=$(cat "$(dirname "$target")/fsearch.rev")
-  fi
-  if [ -z "$rev" ] && [ -n "$dir" ] && [ -f "$dir/fsearch.rev" ]; then
-    rev=$(cat "$dir/fsearch.rev")
-  fi
+  local rev="" marker
+  for marker in "$(dirname "$1")/fsearch.rev" "$(dirname "$2")/fsearch.rev"; do
+    if [ -f "$marker" ]; then
+      rev=$(cat "$marker") || return 1
+      [ -z "$rev" ] || break
+    fi
+  done
   if [ -z "$rev" ]; then
     rev="pin:$(sed -nE 's/^REV=\$\{FSEARCH_REV:-([0-9a-f]+)\}.*/\1/p' "$ROOT/scripts/build-daemon.sh")"
   fi
-  echo "$rev"
+  printf '%s\n' "$rev"
+}
+
+copy_override() {
+  local source=$1 original=$2 before after rev after_rev
+  # Include inode and subsecond timestamps to detect replacement and in-place writes.
+  local stat_format='%d:%i:%p:%z:%.9Fm:%.9Fc'
+  [ ! -L "$source" ] && [ -f "$source" ] && [ -x "$source" ] || return 1
+  before=$(/usr/bin/stat -L -f "$stat_format" "$source") || return 1
+  rev=$(override_rev "$source" "$original") || return 1
+  cp "$source" "$WORK/fsearch" || return 1
+  after_rev=$(override_rev "$source" "$original") || return 1
+  after=$(/usr/bin/stat -L -f "$stat_format" "$source") || return 1
+  [ ! -L "$source" ] && [ "$before" = "$after" ] && [ "$rev" = "$after_rev" ] || return 1
+  chmod 500 "$WORK/fsearch" || return 1
+  printf '%s\n' "$rev"
+}
+
+snapshot_override() {
+  local rev digest
+  case "$1" in
+    */Vendor/fsearch)
+      # Share the publisher's directory lock, even in a different checkout.
+      {
+        /usr/bin/lockf -s -t 5 9 || return 1
+        rev=$(copy_override "$@") || return 1
+        # Older checkouts have no checksum. When present, it must match
+        # both the adjacent revision and the private copy we will run.
+        if [ -e "$1.sha256" ] || [ -L "$1.sha256" ]; then
+          [ -f "$1.rev" ] && [ ! -L "$1.rev" ] && [ -f "$1.sha256" ] && [ ! -L "$1.sha256" ] || return 1
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] && printf '%s\n' "$rev" | cmp -s - "$1.rev" || return 1
+          digest=$(/usr/bin/shasum -a 256 < "$WORK/fsearch") || return 1
+          printf '%s %s\n' "$rev" "${digest%% *}" | cmp -s - "$1.sha256" || return 1
+        fi
+        printf '%s\n' "$rev"
+      } 9<"${1%/*}"
+      ;;
+    *) copy_override "$@" ;;
+  esac
 }
 
 DAEMON=${FSEARCH_DAEMON:-}
 if [ "$SKIP_DAEMON" = 1 ]; then
   REV=skipped
-elif [ -n "$DAEMON" ] && { [ ! -f "$DAEMON" ] || [ ! -x "$DAEMON" ]; }; then
-  echo "bench: FSEARCH_DAEMON is missing or not executable: $DAEMON" >&2
-  exit 1
-elif [ -n "$DAEMON" ] && [ ! "$DAEMON" -ef "$ROOT/Vendor/fsearch" ]; then
-  REV=$(override_rev)
 else
-  # Copy under the cache lock before building, then reuse the same file for all retries.
+  if [ -n "$DAEMON" ]; then
+    case "$DAEMON" in /*) ;; *) DAEMON="$PWD/$DAEMON" ;; esac
+    if [ ! -f "$DAEMON" ] || [ ! -x "$DAEMON" ] || ! SOURCE=$(/bin/realpath "$DAEMON"); then
+      echo "bench: FSEARCH_DAEMON is missing or not executable: $DAEMON" >&2
+      exit 1
+    fi
+  fi
+  if [ -z "$DAEMON" ] || [ "$SOURCE" = "$ROOT/Vendor/fsearch" ] || [ "$SOURCE" -ef "$ROOT/Vendor/fsearch" ]; then
+    REV=$(/bin/bash "$ROOT/scripts/build-daemon.sh" --snapshot "$WORK/fsearch")
+  elif ! REV=$(snapshot_override "$SOURCE" "$DAEMON"); then
+    echo "bench: could not copy FSEARCH_DAEMON and its revision consistently: $DAEMON" >&2
+    exit 1
+  fi
   DAEMON="$WORK/fsearch"
-  REV=$(/bin/bash "$ROOT/scripts/build-daemon.sh" --snapshot "$DAEMON")
 fi
 
 echo "==> building FSearchBench (release)"

@@ -44,6 +44,7 @@ jobs:
           path: |
             Vendor/fsearch
             Vendor/fsearch.rev
+            Vendor/fsearch.sha256
           key: ${{ runner.os }}-daemon-host-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('scripts/build-daemon.sh') }}
       - if: steps.daemon-cache.outputs.cache-hit != 'true'
         run: scripts/setup-rust.sh
@@ -74,6 +75,7 @@ jobs:
           path: |
             Vendor/fsearch
             Vendor/fsearch.rev
+            Vendor/fsearch.sha256
           key: ${{ runner.os }}-daemon-universal-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('scripts/build-daemon.sh') }}
       - if: steps.daemon-cache.outputs.cache-hit != 'true'
         run: scripts/setup-rust.sh
@@ -401,6 +403,7 @@ jobs:
           path: |
             Vendor/fsearch
             Vendor/fsearch.rev
+            Vendor/fsearch.sha256
           key: ${{ runner.os }}-daemon-host-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('scripts/build-daemon.sh') }}
       - if: steps.daemon-cache.outputs.cache-hit != 'true'
         run: scripts/setup-rust.sh

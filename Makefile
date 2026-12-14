@@ -182,4 +182,6 @@ clean: ## Remove build outputs (build/, Packages/FSearchKit/.build)
 	$(Q)rm -rf build Packages/FSearchKit/.build
 
 distclean: clean ## clean, plus Vendor/fsearch and the generated FSearch.xcodeproj
-	$(Q)rm -rf Vendor/fsearch Vendor/fsearch.rev FSearch.xcodeproj
+	$(Q)if [ -L Vendor ]; then echo "distclean: refusing symlink at Vendor/" >&2; exit 1; fi
+	$(Q)rm -f Vendor/fsearch Vendor/fsearch.rev Vendor/fsearch.sha256
+	$(Q)rm -rf FSearch.xcodeproj

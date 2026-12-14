@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Build the pinned fsearch daemon into Vendor/fsearch, and record the revision
-# in Vendor/fsearch.rev. Universal (arm64 + x86_64) by default; pass --host-only
+# Build the pinned daemon into Vendor/fsearch and record its revision and checksum.
+# Universal (arm64 + x86_64) by default; pass --host-only
 # (or FSEARCH_HOST_ONLY=1) to compile only the current Mac's architecture.
 #
 # Usage: scripts/build-daemon.sh [--host-only | --if-needed | --check | --embed FILE | --snapshot FILE]
 # --embed requires both slices. --snapshot needs only the host slice and prints its revision.
 # FSEARCH_REPO / FSEARCH_REV override the pin. Only the build modes and --if-needed fetch.
-# Prerequisites: git, rustup and cargo, lipo and otool (Xcode), lockf (macOS).
+# Prerequisites: git, rustup and cargo, lipo and otool (Xcode), lockf and shasum (macOS).
 #
 # It builds in a temp directory and writes to Vendor/ or the requested copy destination.
 # It never touches the real index, LaunchAgents or ~/.local/bin.
 # Exit codes: 0 on success; non-zero (from set -e) if any step fails.
 set -euo pipefail
+unset CDPATH
 HOST_ONLY=${FSEARCH_HOST_ONLY:-0}
 MODE=build
 case "${1:-}" in
@@ -47,6 +48,7 @@ check_paths() {
   fi
   check_file "$BIN"
   check_file "$BIN.rev"
+  check_file "$BIN.sha256"
 }
 
 # The shell keeps fd 9 open on the Vendor directory until the protected block ends.
@@ -66,19 +68,38 @@ usable_binary() {
   done
 }
 
+# Older builds may have replaced the binary or the revision independently.
+# Bind both in one record. Hash stdin so checkout paths never enter the record.
+checksum_record() {
+  local digest
+  digest=$(/usr/bin/shasum -a 256 < "$1") || return 1
+  printf '%s %s\n' "$REV" "${digest%% *}"
+}
+
 check_paths
 if [ "$MODE" != build ]; then
   if [ -d "$ROOT/Vendor" ]; then
     {
       lock_vendor
-      if [ -f "$BIN.rev" ] && [ "$(cat "$BIN.rev")" = "$REV" ] && usable_binary "$BIN"; then
-        # Keep the validated helper stable until the consumer has its own copy.
+      if [ -f "$BIN" ] && [ -f "$BIN.rev" ] && [ -f "$BIN.sha256" ] &&
+        printf '%s\n' "$REV" | cmp -s - "$BIN.rev"; then
+        # A legacy publisher may ignore the lock. Verify the actual copy
+        # before replacing an existing helper in the bundle.
+        candidate=$BIN
         if [ "$MODE" = --embed ] || [ "$MODE" = --snapshot ]; then
           check_file "$DEST"
-          cp -p "$BIN" "$DEST"
-          if [ "$MODE" = --snapshot ]; then printf '%s\n' "$REV"; fi
+          candidate=$(mktemp "$DEST.XXXXXX")
+          trap 'rm -f "$candidate"' EXIT
+          cp -p "$BIN" "$candidate"
         fi
-        exit 0
+        if usable_binary "$candidate" && checksum_record "$candidate" | cmp -s - "$BIN.sha256"; then
+          if [ "$candidate" != "$BIN" ]; then
+            mv -f "$candidate" "$DEST"
+            trap - EXIT
+          fi
+          if [ "$MODE" = --snapshot ]; then printf '%s\n' "$REV"; fi
+          exit 0
+        fi
       fi
     } 9<"$ROOT/Vendor"
   fi
@@ -91,7 +112,7 @@ fi
 # Check mktemp separately. Bash accepts cd "", which would arm cleanup on the checkout.
 WORK=$(mktemp -d) || exit 1
 # Cargo sees the physical path, so --remap-path-prefix must use it too.
-WORK=$(CDPATH='' cd -- "${WORK:?mktemp returned no directory}" && pwd -P)
+WORK=$(cd -- "${WORK:?mktemp returned no directory}" && pwd -P)
 # The clone and target builds are large; remove them however the script ends.
 trap 'rm -rf "$WORK"' EXIT
 # Fetch the exact commit retained by the fork's app-pin-2026-12-13 tag.
@@ -135,11 +156,13 @@ fi
 check_file "$built"
 lipo -info "$built"
 usable_binary "$built" || { echo "build-daemon: expected executable for ${ARCHS[*]}" >&2; exit 1; }
+checksum_record "$built" > "$WORK/fsearch.sha256"
 mkdir -p "$ROOT/Vendor"
 {
   lock_vendor
   # Invalidate the old marker first so an interrupted install fails closed.
-  rm -f "$BIN.rev"
+  rm -f "$BIN.rev" "$BIN.sha256"
   mv -f "$built" "$BIN"
+  mv -f "$WORK/fsearch.sha256" "$BIN.sha256"
   echo "$REV" > "$BIN.rev"
 } 9<"$ROOT/Vendor"

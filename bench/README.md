@@ -54,10 +54,12 @@ Times are per operation (stored in ns, shown as ns/µs/ms).
 
 Before building the benchmark, `scripts/bench.sh` checks the requested revision
 and host architecture, then copies `Vendor/fsearch` while holding the cache lock.
-Every run and retry uses this private copy, even if another build replaces the
-cached helper. Set `FSEARCH_DAEMON` to an existing executable to run it directly. A path
-that points back to the cache still uses a private copy. Use `--skip-daemon`
-to run without a helper.
+Set `FSEARCH_DAEMON` to an existing executable to benchmark a custom helper.
+The script resolves symlinks and copies the executable before building
+`FSearchBench`. For a `Vendor/fsearch` in another checkout, it takes that
+checkout's cache lock and verifies the checksum when present. Every run
+and retry uses the same private copy. Use
+`--skip-daemon` to run without a helper.
 
 The daemon metrics run `fsearch serve` with a temporary `HOME` and
 `FSEARCH_ROOT=$HOME/root` under a fresh `/tmp/fsb.*` directory
@@ -75,8 +77,11 @@ in each metric's `info` so a query that silently stops matching shows up.
 Each results file records the chip, model, cores, macOS, Xcode, Swift, the
 daemon revision and the 1-minute load average at start. The default revision
 comes from the checked copy. For a custom binary the script reads `fsearch.rev`
-beside the binary or its symlink target, falling back to the build script's
-pin with a `pin:` prefix. A run with `--skip-daemon` reports `skipped`.
+beside the resolved executable, or beside the supplied path, while taking
+the copy. Without a marker it reports the build script's pin with a `pin:`
+prefix. If the executable or its reported revision changes during copying,
+the script stops before compiling. A run with `--skip-daemon` reports
+`skipped`.
 
 ## Regression check
 

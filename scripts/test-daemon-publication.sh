@@ -1,6 +1,7 @@
 #!/bin/bash
 # Exercise overlapping daemon builds in a disposable checkout with fake tools.
 set -euo pipefail
+unset CDPATH
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TEST_DIR=$(mktemp -d)
 TEST_DIR=$(cd "$TEST_DIR" && pwd -P)
@@ -81,10 +82,23 @@ verify_pair() {
 
 FSEARCH_REV=$FIRST_REV /bin/bash "$build" > "$TEST_DIR/first.log" 2>&1 || fail "first build failed"
 verify_pair "$FIRST_REV"
+cp "$bin" "$TEST_DIR/first-helper"
 grep -q 'could not lock Vendor' "$TEST_DIR/second.log" || fail "competing publisher did not encounter the lock"
 FSEARCH_REV=$SECOND_REV /bin/bash "$build" > "$TEST_DIR/retry.log" 2>&1 || fail "retry failed"
 verify_pair "$SECOND_REV"
 echo "ok   overlapping builds keep the daemon and revision marker paired"
+
+# A checkout predating the lock can replace just the binary, then stop before
+# updating the marker. Both binaries are valid executables for this host.
+cp "$TEST_DIR/first-helper" "$bin"
+if FSEARCH_REV=$SECOND_REV /bin/bash "$build" --check > "$TEST_DIR/mixed.log" 2>&1 ||
+  FSEARCH_REV=$SECOND_REV /bin/bash "$build" --snapshot "$TEST_DIR/mixed-copy" >> "$TEST_DIR/mixed.log" 2>&1 ||
+  [ -e "$TEST_DIR/mixed-copy" ]; then
+  fail "accepted another revision's binary with the requested marker"
+fi
+FSEARCH_REV=$SECOND_REV /bin/bash "$build" --if-needed > "$TEST_DIR/rebuild.log" 2>&1 || fail "repair failed"
+verify_pair "$SECOND_REV"
+echo "ok   a binary replaced by an interrupted older build is rejected and rebuilt"
 
 # Publish another pin after Make's check but before a Swift fixture opens the helper.
 # Never start the binary. The embedded revision identifies what it would have run.
@@ -108,6 +122,23 @@ verify_pair "$FIRST_REV"
   fail "Kit should remove its private copy after the test run"
 echo "ok   Kit keeps its validated daemon while another revision publishes"
 
+# A symlinked build/ makes the requested integration fixture receive an alias
+# path that RealDaemon rejects. Ensure the wrapper fails before Swift can report
+# a green run that skipped the explicitly selected suite.
+mkdir -p "$TEST_DIR/build-target"
+rmdir "$TEST_DIR/build"
+ln -s build-target "$TEST_DIR/build"
+swift() { : > "$TEST_DIR/swift-was-called"; return 0; }
+export -f swift
+if (cd "$TEST_DIR" && FSEARCH_REV=$FIRST_REV /bin/bash scripts/test-kit.sh --filter IntegrationTests) > "$TEST_DIR/symlink-build.log" 2>&1; then
+  fail "Kit must reject a symlinked build directory before Swift can skip IntegrationTests"
+fi
+[ ! -e "$TEST_DIR/swift-was-called" ] || fail "Kit invoked Swift with a symlinked build directory"
+grep -q 'refusing symlink.*build' "$TEST_DIR/symlink-build.log" ||
+  fail "Kit did not explain the symlinked build directory refusal"
+rm "$TEST_DIR/build"
+echo "ok   Kit rejects symlinked build before a requested suite can be skipped"
+
 # Swap the cache during compilation. Bash reads "run" and "compare" as scripts,
 # so the fixture checks the benchmark arguments without launching a helper.
 cd "$TEST_DIR"
@@ -120,7 +151,8 @@ while [ "$#" -gt 0 ]; do
   case "$1" in --daemon) selected=$2 ;; --daemon-rev) revision=$2 ;; esac
   shift
 done
-cmp expected "$selected" && [ "$revision" = "$FIRST_REV" ]
+cmp expected "$selected" && [ "$revision" = "${EXPECTED_REV:-$FIRST_REV}" ] || exit 1
+printf '%s\n' "$selected" >> "$TEST_DIR/bench-selected"
 SH
 swift() {
   case "${4:-}" in
@@ -130,7 +162,8 @@ swift() {
 }
 xcodebuild() { echo stub; }
 export -f swift xcodebuild
-for override in "" "$bin"; do
+ln -s Vendor/fsearch cache-alias
+for override in "" "$bin" cache-alias; do
   FSEARCH_REV=$FIRST_REV /bin/bash "$build" --if-needed > bench-setup.log 2>&1 || fail "bench setup failed"
   cp "$bin" expected
   BENCH_MACHINE=stub FSEARCH_DAEMON=$override FSEARCH_REV=$FIRST_REV /bin/bash "$TEST_DIR/scripts/bench.sh" > bench.log 2>&1 ||
@@ -141,9 +174,111 @@ echo "ok   Bench keeps its validated daemon and revision while Swift builds"
 
 # A missing override must fail before Swift builds. Otherwise the path could
 # appear during compilation and be measured with the old marker.
-mv "$bin" saved-helper
+mv "$bin" replacement
 if BENCH_MACHINE=stub FSEARCH_DAEMON="$bin" FSEARCH_REV=$SECOND_REV /bin/bash scripts/bench.sh > bench.log 2>&1 ||
   [ -e "$bin" ]; then
   fail "Bench accepted an absent helper or started Swift before checking it"
 fi
 echo "ok   Bench rejects a missing requested helper before compiling"
+
+# An explicit override in a different checkout can also be republished during
+# the Swift build. Exercise both the original path and a chain of symlinks.
+other_vendor="$TEST_DIR/other checkout/Vendor"
+mkdir -p "$other_vendor"
+ln -s "other checkout/Vendor/fsearch" alias-helper
+ln -s alias-helper "second link"
+cat > compare <<'SH'
+set -eu
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --regressed-out ] && [ "${2##*/}" = regressed.txt ]; then
+    echo daemon.search > "$2"
+    exit 1
+  fi
+  shift
+done
+SH
+swift() {
+  case "${4:-}" in
+    --product)
+      cp "$TEST_DIR/replacement" "$override_target.next" || return 1
+      mv "$override_target.next" "$override_target" || return 1
+      if [ -f "${override_target%/*}/fsearch.rev" ]; then
+        echo "$SECOND_REV" > "${override_target%/*}/fsearch.rev"
+      fi
+      ;;
+    --show-bin-path) echo "$TEST_DIR" ;;
+  esac
+}
+export -f swift
+mkdir -p "$TEST_DIR/custom tools"
+pin=$(sed -nE 's/^REV=\$\{FSEARCH_REV:-([0-9a-f]+)\}.*/\1/p' "$build")
+export override_target
+for override in "$other_vendor/fsearch" "second link" "$TEST_DIR/custom tools/custom-fsearch"; do
+  override_target="$other_vendor/fsearch"
+  expected_rev=$FIRST_REV
+  if [ "$override" = "$TEST_DIR/custom tools/custom-fsearch" ]; then
+    override_target=$override
+    expected_rev="pin:$pin"
+  else
+    echo "$FIRST_REV" > "$other_vendor/fsearch.rev"
+    if [ "$override" = "second link" ]; then
+      digest=$(shasum -a 256 < expected | awk '{print $1}')
+      printf '%s %s\n' "$FIRST_REV" "$digest" > "$other_vendor/fsearch.sha256"
+    fi
+  fi
+  cp expected "$override_target"
+  : > bench-selected
+  CDPATH=. BENCH_MACHINE=stub FSEARCH_DAEMON=$override EXPECTED_REV=$expected_rev \
+    /bin/bash scripts/bench.sh > bench.log 2>&1 ||
+    fail "Bench lost the custom daemon or revision during the Swift build (override: $override)"
+  selected=$(head -1 bench-selected)
+  [ -n "$selected" ] && [ "$selected" != "$override_target" ] && [ ! -e "$selected" ] &&
+    [ "$(cat bench-selected)" = "$(printf '%s\n%s' "$selected" "$selected")" ] ||
+    fail "Bench should reuse and remove its private daemon copy"
+done
+echo "ok   Bench keeps each custom daemon and revision while Swift builds and during retries"
+
+swift() { echo "unexpected Swift build" >&2; return 1; }
+export -f swift
+expect_inconsistent_override() {
+  if BENCH_MACHINE=stub FSEARCH_DAEMON=$1 /bin/bash scripts/bench.sh > bench.log 2>&1 ||
+    ! grep -q 'could not copy FSEARCH_DAEMON and its revision consistently' bench.log ||
+    grep -q 'unexpected Swift build' bench.log; then
+    fail "Bench should reject $2 before compiling"
+  fi
+  echo "ok   Bench rejects $2"
+}
+
+# The second checkout now has the newer executable. Simulate an interrupted
+# older publisher leaving both the original revision and checksum behind.
+echo "$FIRST_REV" > "$other_vendor/fsearch.rev"
+expect_inconsistent_override "second link" "a stale checksum in another checkout"
+
+# A non-cooperating publisher can replace a custom executable during the copy.
+# Verify the benchmark rejects that observation before Swift can build.
+cp() {
+  command cp "$@" || return 1
+  if [ "$1" = "$override_target" ]; then
+    mv "$TEST_DIR/replacement" "$override_target"
+  fi
+}
+export -f cp
+expect_inconsistent_override "$override_target" "a custom daemon replaced during the copy"
+unset -f cp
+
+swift() {
+  if [ "${4:-}" = --show-bin-path ]; then echo "$TEST_DIR"; fi
+}
+export -f swift
+: > compare
+cat > run <<'SH'
+set -eu
+while [ "$#" -gt 0 ]; do
+  case "$1" in --daemon-rev) revision=$2 ;; --skip-daemon) skipped=1 ;; esac
+  shift
+done
+[ "$revision" = skipped ] && [ "$skipped" = 1 ]
+SH
+BENCH_MACHINE=stub FSEARCH_DAEMON="$TEST_DIR/absent" /bin/bash scripts/bench.sh --skip-daemon > bench.log 2>&1 ||
+  fail "Bench checked the daemon override despite --skip-daemon"
+echo "ok   Bench bypasses daemon selection with --skip-daemon"

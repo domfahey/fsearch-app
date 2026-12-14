@@ -4,6 +4,10 @@
 set -euo pipefail
 unset CDPATH
 cd -P "$(dirname "$0")/.."
+if [ -L "$PWD/build" ]; then
+  echo "test-kit: refusing symlink at build/ (use a real build directory)" >&2
+  exit 1
+fi
 mkdir -p build
 run=$(mktemp -d "$PWD/build/kit-daemon.XXXXXX")
 trap 'rm -rf "$run"' EXIT

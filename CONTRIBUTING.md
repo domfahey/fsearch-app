@@ -32,9 +32,9 @@ From the repository root:
 make build    # check the daemon, generate the project, then build the Debug app
 ```
 
-Make compares `Vendor/fsearch.rev` with the full commit in `scripts/build-daemon.sh` and checks that each required Mach-O slice is an executable. A matching helper works offline. Make rebuilds a missing, unusable or stale helper. Use `make daemon` to force a rebuild. Keep `Vendor/`, the helper and its marker free of symlinks.
+Make compares `Vendor/fsearch.rev` with the full commit in `scripts/build-daemon.sh` and checks that each required Mach-O slice is an executable. It also checks the revision and the binary's SHA-256 digest against `Vendor/fsearch.sha256`. A matching helper works offline. Make rebuilds a missing, unusable or stale helper. Older caches need one rebuild to create the checksum. Use `make daemon` to force a rebuild. Keep `Vendor/`, the helper and both metadata files free of symlinks.
 
-Builds lock `Vendor/` while installing a helper and its marker. Xcode, tests and benchmarks use the same lock to validate and copy the helper. Each run keeps its own copy so another build can replace the cache without changing the daemon under test.
+Builds lock `Vendor/` while installing the helper, checksum and revision marker. Xcode, tests and benchmarks use the same lock and verify their copy before using it. Each run keeps its own copy so another build can replace the cache without changing the daemon under test.
 
 App builds need both arm64 and x86_64. For `make test`, `make coverage-kit` and `make bench`, you can opt into a native helper with `FSEARCH_HOST_ONLY=1`. Set `FSEARCH_REV` to a full commit to test an override and keep it set for Make builds and tests. For a direct Xcode build, pass `FSEARCH_REV="$FSEARCH_REV"` as an argument to `xcodebuild`.
 
@@ -88,7 +88,7 @@ Two modes keep tests away from your real setup. **Test mode** starts when you pa
 | Install developer prerequisites (not the app) | `make install` | `brew install xcodegen`, `rustup target add aarch64-apple-darwin x86_64-apple-darwin`, `make hooks` |
 | Remove build outputs / also the daemon and generated project | `make clean` / `make distclean` | |
 
-- `make test` and Kit coverage use [`scripts/test-kit.sh`](scripts/test-kit.sh). For a focused run with the same isolation, use `scripts/test-kit.sh --filter <SuiteOrTest>` after building the helper. A direct `swift test` in the package uses `Vendor/fsearch` without checking or copying it.
+- `make test` and Kit coverage use [`scripts/test-kit.sh`](scripts/test-kit.sh). For a focused run with the same isolation, use `scripts/test-kit.sh --filter <SuiteOrTest>` after building the helper. The wrapper requires a real `build/` directory because the integration fixture rejects symlinked paths. A direct `swift test` in the package uses `Vendor/fsearch` without checking or copying it.
 - `make lint` ends with `lint: ok` when everything passes. Most checks print nothing of their own on success, while `scripts/check-links.sh` prints its Markdown file count. `check-links.sh` checks that every relative Markdown link and anchor resolves. CI runs it, so run it when you edit docs.
 
 - [`.github/workflows/deps.yml`](.github/workflows/deps.yml) scans the dependencies in CI. It runs `cargo-deny` on the daemon's crates (policy in [`.github/cargo-deny.toml`](.github/cargo-deny.toml): advisories, yanked crates, sources and bans) and `osv-scanner` on the daemon's `Cargo.lock` and `Package.resolved`. It runs on pull requests, on pushes to `main` and weekly. It reads lockfiles only and builds nothing. If it flags a crate, bump the pin or, with a reason, add an exception to `cargo-deny.toml` in the same pull request.

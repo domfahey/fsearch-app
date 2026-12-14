@@ -5,6 +5,7 @@ Vendor/fsearch
 .superpowers/
 build/
 Vendor/fsearch.rev
+Vendor/fsearch.sha256
 .worktrees*/
 Packages/FSearchKit/.swiftpm/
 release/
