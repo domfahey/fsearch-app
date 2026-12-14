@@ -462,8 +462,8 @@ extension AppTests {
             #expect(await eventually { model.chips.contains { $0.id == "type:code" } })
 
             // Delete saved search from sidebar.
-            try #require(await axWait("Delete My Swift", in: w)).press()
-            #expect(await eventually { env.app.savedSearches.load().isEmpty })
+            #expect(await axWait("Delete My Swift", in: w) != nil)
+            #expect(await axPress("Delete My Swift", in: w) { env.app.savedSearches.load().isEmpty })
 
             // Toggle sidebar, preview pane, and trigger New Search Window button.
             try #require(axNode(id: "searchWindowToggleSidebar", in: w)).press()

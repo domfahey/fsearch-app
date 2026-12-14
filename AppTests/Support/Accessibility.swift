@@ -83,6 +83,22 @@ func axWait(_ text: String, in w: NSWindow) async -> AXNode? {
     return axNode(text, in: w)
 }
 
+/// Presses the element reading `text` until `done` holds, finding it again before each press.
+/// SwiftUI can rebuild a list between the find and the press; a press on the replaced element
+/// does nothing, so one press can be lost on a busy runner. Use it only for actions that are
+/// safe to repeat (the element is gone once the action lands).
+@MainActor
+func axPress(_ text: String, in w: NSWindow, timeout: Duration = .seconds(5), until done: () -> Bool) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    while clock.now < deadline {
+        if done() { return true }
+        axNode(text, in: w)?.press()
+        if await eventually(.milliseconds(500), done) { return true }
+    }
+    return done()
+}
+
 /// Waits (up to 3 s) for an element with the identifier `id`.
 @MainActor
 func axWait(id: String, in w: NSWindow) async -> AXNode? {
