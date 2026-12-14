@@ -343,7 +343,8 @@ jobs:
           subject-path: build/release/*.dmg
       - name: Attest the daemon SBOM
         id: attest-sbom
-        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        # actions/attest makes an SBOM attestation when sbom-path is set (it replaces actions/attest-sbom).
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: build/release/*.dmg
           sbom-path: build/sbom/fsearch-daemon-${{ github.ref_name }}.cdx.json
