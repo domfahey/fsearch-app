@@ -71,8 +71,7 @@ To build, test and submit a change, see [Contributing](CONTRIBUTING.md). It cove
 The short version, from the repository root:
 
 ```sh
-make daemon   # build the pinned fsearch daemon into Vendor/fsearch
-make build    # generate the Xcode project and build the Debug app
+make build    # refresh the daemon if needed, generate the Xcode project and build the Debug app
 make test     # run the FSearchKit tests
 ```
 

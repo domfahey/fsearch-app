@@ -18,7 +18,6 @@
 set -u -o pipefail
 cd "$(dirname "$0")/.." || exit 1
 export DEVELOPER_DIR=${DEVELOPER_DIR:-$(xcode-select -p)}
-[ -x Vendor/fsearch ] || { echo "ui-smoke: Vendor/fsearch missing (run scripts/build-daemon.sh)" >&2; exit 1; }
 [ -d FSearch.xcodeproj ] || { echo "ui-smoke: FSearch.xcodeproj missing (run scripts/generate-project.sh)" >&2; exit 1; }
 H="" LOG="" DP=""
 # Stop the daemon (TERM, then KILL after ~5 s), then delete the temp HOME.
@@ -41,6 +40,7 @@ trap cleanup EXIT
 H=$(mktemp -d /private/tmp/fsa-ui.XXXXXX) || { echo "ui-smoke: cannot create a temp dir" >&2; exit 1; }
 H=$(cd "$H" && pwd -P) || exit 1
 case "$H" in /private/tmp/fsa-ui.?*) ;; *) echo "ui-smoke: unexpected temp dir: $H" >&2; exit 1 ;; esac
+/bin/bash scripts/build-daemon.sh --embed "$H/fsearch" || exit 1
 LOG=$(mktemp -t ui-smoke)
 SOCK="$H/Library/Application Support/FSearch/fsearch.sock"
 REAL_LOG="$HOME/Library/Logs/FSearch/searches.jsonl"
@@ -72,14 +72,15 @@ stamp() { if [ -e "$1" ]; then stat -f '%m %z' "$1"; else echo absent; fi; }
 REAL_BEFORE=$(stamp "$REAL_LOG")
 
 # The daemon indexes only $H/root and keeps its data under the temp HOME.
-HOME=$H FSEARCH_ROOT=$H/root Vendor/fsearch serve >/dev/null 2>&1 & DP=$!
+HOME=$H FSEARCH_ROOT=$H/root "$H/fsearch" serve >/dev/null 2>&1 & DP=$!
 for _ in $(seq 50); do [ -S "$SOCK" ] && break; kill -0 "$DP" 2>/dev/null || break; sleep 0.2; done
 [ -S "$SOCK" ] || { echo "ui-smoke: daemon socket never appeared at $SOCK" >&2; exit 1; }
 
 # TEST_RUNNER_* reach the test process without the prefix. UI_REQUIRED makes a
 # missing socket a failure instead of a skip.
 TEST_RUNNER_FSEARCH_SOCKET="$SOCK" TEST_RUNNER_FSEARCH_UI_REQUIRED=1 \
-  xcodebuild test -project FSearch.xcodeproj -scheme FSearch -derivedDataPath build -only-testing:"${UI_ONLY:-AppUITests}" "$@" > "$LOG" 2>&1
+  xcodebuild test -project FSearch.xcodeproj -scheme FSearch -derivedDataPath build \
+    ${FSEARCH_REV:+"FSEARCH_REV=$FSEARCH_REV"} -only-testing:"${UI_ONLY:-AppUITests}" "$@" > "$LOG" 2>&1
 rc=$?
 [ -n "${UI_LOG:-}" ] && cp "$LOG" "$UI_LOG"   # keep the full xcodebuild log
 grep -E "error:|\*\* TEST|Test Case '.*' (passed|failed|skipped)" "$LOG" | sort -u | cut -c1-400

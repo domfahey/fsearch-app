@@ -4,14 +4,49 @@ import Testing
 
 @testable import FSearchKit
 
+struct RealDaemonPathTests {
+    @Test func directTestUsesVendorAndMakeUsesOnlyItsSnapshot() {
+        let vendor = "\(RealDaemon.checkout)/Vendor/fsearch"
+        let snapshot = "\(RealDaemon.checkout)/build/kit-daemon.0azAZ9/fsearch"
+        #expect(RealDaemon.selectedPath(snapshot: nil) == vendor)
+        #expect(RealDaemon.selectedPath(snapshot: snapshot) == snapshot)
+        #expect(RealDaemon.selectedPath(snapshot: vendor) == nil)
+        // An earlier run may already have removed its copy when the orphan sweep runs.
+        #expect(RealDaemon.isFixtureCommand("\(vendor) serve"))
+        #expect(RealDaemon.isFixtureCommand("\(snapshot) serve"))
+        #expect(!RealDaemon.isFixtureCommand("\(snapshot) serve --extra"))
+        #expect(!RealDaemon.isFixtureCommand("\(snapshot)"))
+    }
+
+    @Test func malformedAndForeignPathsCannotSelectOrIdentifyADaemon() {
+        let prefix = "\(RealDaemon.checkout)/build/kit-daemon."
+        for path in [
+            "", "/usr/local/bin/fsearch", "/other/Vendor/fsearch", "/other/build/kit-daemon.abc123/fsearch",
+            "\(prefix)abc12/fsearch", "\(prefix)abc1234/fsearch", "\(prefix)abc12é/fsearch", "\(prefix)abc_12/fsearch",
+            "\(prefix)abc123/../fsearch", "\(prefix)abc123/other", "\(prefix)abc123/fsearch.sh",
+        ] {
+            #expect(RealDaemon.selectedPath(snapshot: path) == nil)
+            #expect(!RealDaemon.isFixtureCommand("\(path) serve"))
+        }
+    }
+
+    /// A failed snapshot selection must not silently skip the integration suites.
+    @Test func requestedSnapshotIsUsed() {
+        if let requested = ProcessInfo.processInfo.environment["FSEARCH_KIT_DAEMON"] {
+            #expect(RealDaemon.binary?.path == requested)
+        }
+    }
+}
+
 /// The fixture daemon must not outlive its test process. Serialized: both
 /// tests start real daemons and the sweep must not race a sibling's setup.
 @Suite(.serialized, .enabled(if: RealDaemon.binary != nil, "run scripts/build-daemon.sh first"))
 struct RealDaemonLifetimeTests {
     private func daemonPID(under home: String) -> Int32? {
         let out = RealDaemon.sh("/bin/ps", ["-axww", "-o", "pid=,command="])
-        for line in out.split(separator: "\n") where line.hasSuffix("Vendor/fsearch serve") {
-            let pid = Int32(line.split(separator: " ")[0])!
+        for line in out.split(separator: "\n") {
+            let fields = line.split(separator: " ", maxSplits: 1)
+            guard fields.count == 2, RealDaemon.isFixtureCommand(String(fields[1])), let pid = Int32(fields[0]) else { continue }
             let env = RealDaemon.sh("/bin/ps", ["eww", "-o", "command=", "-p", String(pid)])
             if env.contains("HOME=\(home) ") || env.hasSuffix("HOME=\(home)") || env.hasSuffix("HOME=\(home)\n") { return pid }
         }

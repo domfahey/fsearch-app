@@ -23,6 +23,14 @@ FORMAT_CFG ?= --configuration .swift-format
 RUST_TARGETS ?= aarch64-apple-darwin x86_64-apple-darwin
 XCODEBUILD ?= xcodebuild -project FSearch.xcodeproj -scheme FSearch -configuration Debug \
 	-onlyUsePackageVersionsFromResolvedFile -derivedDataPath build -destination 'generic/platform=macOS' CODE_SIGN_IDENTITY=-
+# Xcode shell phases receive build settings, including a developer's pin override.
+XCODE_DAEMON_REV = $${FSEARCH_REV:+"FSEARCH_REV=$$FSEARCH_REV"}
+
+# Mixed goals (e.g. test build) share the same Vendor/fsearch prerequisite.
+ifneq ($(filter build type check ci apptest ui coverage strings doctor install setup,$(MAKECMDGOALS)),)
+override FSEARCH_HOST_ONLY := 0
+export FSEARCH_HOST_ONLY
+endif
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-tools setup doctor daemon project build test apptest ui coverage coverage-kit bench \
@@ -84,35 +92,30 @@ doctor: ## Check developer prerequisites; non-zero if a required one is missing
 	else bad "python3 missing" "install Xcode Command Line Tools (xcode-select --install)"; fi; \
 	hp=$$(git config core.hooksPath || true); \
 	if [ "$$hp" = "scripts/hooks" ]; then ok "git hooks installed"; else bad "git hooks not installed" "make hooks"; fi; \
-	if [ -x Vendor/fsearch ]; then \
-		archs=$$(lipo -archs Vendor/fsearch 2>/dev/null || true); \
-		if printf '%s\n' "$$archs" | grep -q arm64 && printf '%s\n' "$$archs" | grep -q x86_64; then ok "Vendor/fsearch universal ($$archs)"; \
-		else bad "Vendor/fsearch is not universal ($${archs:-unreadable})" "make daemon"; fi; \
-		want=$$(grep -m1 '^REV=' scripts/build-daemon.sh | grep -o '[0-9a-f]\{40\}' || true); \
-		have=$$(cat Vendor/fsearch.rev 2>/dev/null || true); \
-		if [ -z "$$have" ]; then bad "Vendor/fsearch.rev missing (cannot confirm the pinned revision)" "make daemon"; \
-		elif [ -n "$$want" ]; then case "$$want" in "$$have"*) ;; *) bad "Vendor/fsearch is not the pinned revision" "make daemon" ;; esac; fi; \
-	else bad "Vendor/fsearch not built" "make daemon"; fi; \
+	if $(SHELL) scripts/build-daemon.sh --check; then ok "Vendor/fsearch is universal and matches the requested revision"; \
+	else bad "Vendor/fsearch failed validation" "make daemon"; fi; \
 	opt shellcheck "brew install shellcheck"; \
 	opt actionlint "brew install actionlint"; \
 	opt gh "brew install gh"; \
 	if [ $$fail -eq 0 ]; then echo "All required prerequisites present."; else echo "Missing required prerequisites; see fixes above." >&2; fi; \
 	exit $$fail
 
+# An ignored helper can survive a pin change or a branch switch in either direction.
+.PHONY: Vendor/fsearch
 Vendor/fsearch:
-	scripts/build-daemon.sh
+	$(Q)$(SHELL) scripts/build-daemon.sh --if-needed
 
 daemon: ## Rebuild the universal fsearch daemon into Vendor/ (pinned revision)
-	scripts/build-daemon.sh
+	$(SHELL) scripts/build-daemon.sh
 
 project: ## Generate FSearch.xcodeproj with XcodeGen
 	$(Q)scripts/generate-project.sh
 
 build: Vendor/fsearch project ## Build the universal Debug app (same as CI)
-	$(Q)$(XCODEBUILD) build
+	$(Q)$(XCODEBUILD) $(XCODE_DAEMON_REV) build
 
-test: Vendor/fsearch ## Run FSearchKit tests (builds Vendor/fsearch if missing)
-	$(Q)cd Packages/FSearchKit && swift test
+test: Vendor/fsearch ## Run FSearchKit tests (builds Vendor/fsearch if missing or stale)
+	$(Q)$(SHELL) scripts/test-kit.sh
 
 apptest: Vendor/fsearch project ## Run the app unit tests (AppTests) and report their coverage
 	$(Q)scripts/coverage.sh --unit-only
@@ -126,7 +129,10 @@ coverage: Vendor/fsearch project ## Coverage report for FSearchKit and both app 
 coverage-kit: Vendor/fsearch ## Coverage report for FSearchKit only
 	$(Q)scripts/coverage.sh --kit-only
 
-bench: Vendor/fsearch ## Run the benchmarks
+ifndef FSEARCH_DAEMON
+bench: Vendor/fsearch
+endif
+bench: ## Run the benchmarks
 	$(Q)scripts/bench.sh
 
 format: ## Format Swift sources in place
@@ -142,6 +148,8 @@ lint: ## Lint swift-format (LINT_FORMAT=0 skips), links, strings, credits, appca
 	$(Q)scripts/check-strings.sh
 	$(Q)scripts/test-check-strings.sh >/dev/null
 	$(Q)scripts/gen-credits.sh --check
+	$(Q)$(SHELL) scripts/test-daemon-pin.sh
+	$(Q)$(SHELL) scripts/test-daemon-publication.sh
 	$(Q)scripts/test-appcast-verify.sh >/dev/null
 	$(Q)set -euo pipefail; for f in scripts/*.sh scripts/hooks/*; do bash -n "$$f"; done
 	$(Q)if command -v shellcheck >/dev/null; then shellcheck -S warning scripts/*.sh scripts/hooks/*; \
@@ -153,7 +161,7 @@ lint: ## Lint swift-format (LINT_FORMAT=0 skips), links, strings, credits, appca
 type: Vendor/fsearch project ## Warnings-as-errors package build, plus app warnings check
 	$(Q)cd Packages/FSearchKit && swift build --build-tests -Xswiftc -warnings-as-errors && swift build --product FSearchBench -Xswiftc -warnings-as-errors
 	$(Q)mkdir -p build
-	$(Q)$(XCODEBUILD) build-for-testing > build/type.log 2>&1 || { tail -40 build/type.log; exit 1; }
+	$(Q)$(XCODEBUILD) $(XCODE_DAEMON_REV) build-for-testing > build/type.log 2>&1 || { tail -40 build/type.log; exit 1; }
 	$(Q)w=$$(grep -E '(App|AppTests|AppUITests|Packages)/.*warning:' build/type.log | sort -u || true); \
 	if [ -n "$$w" ]; then printf '%s\n' "$$w"; echo "type: warnings in project sources"; exit 1; fi
 	@echo "type: ok"
@@ -174,4 +182,6 @@ clean: ## Remove build outputs (build/, Packages/FSearchKit/.build)
 	$(Q)rm -rf build Packages/FSearchKit/.build
 
 distclean: clean ## clean, plus Vendor/fsearch and the generated FSearch.xcodeproj
-	$(Q)rm -rf Vendor/fsearch Vendor/fsearch.rev FSearch.xcodeproj
+	$(Q)if [ -L Vendor ]; then echo "distclean: refusing symlink at Vendor/" >&2; exit 1; fi
+	$(Q)rm -f Vendor/fsearch Vendor/fsearch.rev Vendor/fsearch.sha256
+	$(Q)rm -rf FSearch.xcodeproj
