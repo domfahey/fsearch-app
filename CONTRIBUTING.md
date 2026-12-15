@@ -77,7 +77,7 @@ Two modes keep tests away from your real setup. **Test mode** starts when you pa
 
 | Task | Command | Raw equivalent |
 |---|---|---|
-| Lint (swift-format, links, 8-locale strings, credits, daemon pin checks, appcast checks, shell scripts, workflows) | `make lint` | see the `lint` target in the [Makefile](Makefile) |
+| Lint (swift-format, links, 8-locale strings, credits, daemon pin checks, appcast checks, release handoff, shell scripts, workflows) | `make lint` | see the `lint` target in the [Makefile](Makefile) |
 | Warnings as errors | `make type` | `swift build --build-tests -Xswiftc -warnings-as-errors` and `swift build --product FSearchBench -Xswiftc -warnings-as-errors` in the package, plus a warnings check of the app build |
 | Lint, type and test together | `make check` | |
 | Lint, type, test and both 95% coverage gates (excludes `bench`) | `make ci` | |
@@ -93,6 +93,7 @@ Two modes keep tests away from your real setup. **Test mode** starts when you pa
 
 - [`.github/workflows/deps.yml`](.github/workflows/deps.yml) scans the dependencies in CI. It runs `cargo-deny` on the daemon's crates (policy in [`.github/cargo-deny.toml`](.github/cargo-deny.toml): advisories, yanked crates, sources and bans) and `osv-scanner` on the daemon's `Cargo.lock` and `Package.resolved`. It runs on pull requests, on pushes to `main` and weekly. It reads lockfiles only and builds nothing. If it flags a crate, bump the pin or, with a reason, add an exception to `cargo-deny.toml` in the same pull request.
 - [`scripts/test-appcast-verify.sh`](scripts/test-appcast-verify.sh) checks that `scripts/appcast.sh` refuses to sign an unverified DMG and ignores a `generate_appcast` on `PATH`. It uses a fake DMG and stub tools and signs nothing. Both `make lint` and CI's `lint` job run it.
+- [`scripts/test-release-handoff.sh`](scripts/test-release-handoff.sh) checks that `scripts/release-handoff.sh`, which carries the unsigned archive from CI's `release-build` job to `release-sign`, keeps symlinks, modes and the ad-hoc signature, drops extended attributes, and refuses a changed or malformed handoff. It uses a fake app in a scratch git repo and signs only ad hoc. Both `make lint` and CI's `lint` job run it.
 
 ## Running your own build
 

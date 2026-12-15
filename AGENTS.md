@@ -46,7 +46,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/architecture.md](docs/architec
 | All FSearchKit tests | `make test` |
 | Targeted AppTests suite | `xcodebuild test -project FSearch.xcodeproj -scheme FSearch -derivedDataPath build -only-testing:AppTests/AppTests/<SuiteName> CODE_SIGNING_ALLOWED=NO` |
 | Format Swift sources in place | `make format` |
-| Lint (swift-format, links, strings, credits, daemon pin checks, appcast, shellcheck, actionlint) | `make lint` |
+| Lint (swift-format, links, strings, credits, daemon pin checks, appcast, release handoff, shellcheck, actionlint) | `make lint` |
 | Warnings-as-errors typecheck | `make type` |
 | Coverage gates (95%) | `scripts/coverage.sh --kit-only --min 95` and `scripts/coverage.sh --unit-only --min 95` |
 | Full CI equivalent | `make ci` |

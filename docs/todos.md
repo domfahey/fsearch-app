@@ -32,7 +32,7 @@ Open work, by priority. "You" items need the maintainer: a decision, credentials
 - [ ] Task 0: the Full Disk Access attribution experiment (which binary macOS lists) and live macOS 15+ verification of `[IntentFile]` behavior for `SearchFilesIntent` / `RunSavedSearchIntent` in File Names mode ([ADR 0015](adr/0015-app-intents-search-files-action.md)).
 - [ ] Add the CI secrets listed in [docs/release-checklist.md](release-checklist.md) (GitHub Pages is already created and enabled on `gh-pages` at `https://domfahey.github.io/fsearch-app/`; only publishing the first signed `appcast.xml` remains at release time).
 - [ ] Test an update: install a build with a lowered `CFBundleVersion`, run `defaults delete com.domfahey.fsearch SULastCheckTime`, and confirm the update is offered.
-- [ ] Tag `v0.1.0` on `main` (CI's `release` job builds the DMG, `.sha256`, DMG `.intoto.jsonl` provenance attestation, and daemon CycloneDX SBOM with its `.intoto.jsonl` attestation into a draft GitHub release; local fallback: `scripts/release.sh 0.1.0`), run `scripts/appcast.sh`, publish the release and `gh-pages` appcast, then add a Homebrew cask (with `zap`).
+- [ ] Do a [release dry run](release-checklist.md#release-dry-run) on `main`, then tag `v0.1.0` on `main` (CI's `release-build` job builds the unsigned archive; `release-sign` signs it and puts the DMG, `.sha256`, DMG `.intoto.jsonl` provenance attestation, and daemon CycloneDX SBOM with its `.intoto.jsonl` attestation into a draft GitHub release; local fallback: `scripts/release.sh 0.1.0`), run `scripts/appcast.sh`, publish the release and `gh-pages` appcast, then add a Homebrew cask (with `zap`).
 
 **By hand**
 - [ ] Manual checks:

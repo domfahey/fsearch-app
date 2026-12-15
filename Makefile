@@ -141,7 +141,7 @@ format: ## Format Swift sources in place
 format-check: ## Check Swift formatting only (no changes)
 	$(Q)xcrun swift format lint --strict $(FORMAT_CFG) -r $(SWIFT_DIRS)
 
-lint: ## Lint swift-format (LINT_FORMAT=0 skips), links, strings, credits, daemon pin, appcast, scripts, workflows
+lint: ## Lint swift-format (LINT_FORMAT=0 skips), links, strings, credits, daemon pin, appcast, release handoff, scripts, workflows
 	$(Q)if [ "$(LINT_FORMAT)" = "0" ]; then echo "skipping swift-format check (LINT_FORMAT=0)"; \
 	else xcrun swift format lint --strict $(FORMAT_CFG) -r $(SWIFT_DIRS); fi
 	$(Q)scripts/check-links.sh
@@ -151,6 +151,7 @@ lint: ## Lint swift-format (LINT_FORMAT=0 skips), links, strings, credits, daemo
 	$(Q)$(SHELL) scripts/test-daemon-pin.sh
 	$(Q)$(SHELL) scripts/test-daemon-publication.sh
 	$(Q)scripts/test-appcast-verify.sh >/dev/null
+	$(Q)scripts/test-release-handoff.sh >/dev/null
 	$(Q)set -euo pipefail; for f in scripts/*.sh scripts/hooks/*; do bash -n "$$f"; done
 	$(Q)if command -v shellcheck >/dev/null; then shellcheck -S warning scripts/*.sh scripts/hooks/*; \
 	else echo "shellcheck not installed; skipped (brew install shellcheck)"; fi
