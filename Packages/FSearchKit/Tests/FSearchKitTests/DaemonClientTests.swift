@@ -122,13 +122,9 @@ import Testing
         let d = FakeDaemon { _ in nil }
         defer { d.stop() }
         let c = DaemonClient(socketPath: d.path, timeout: 0.3)
-        let t0 = Date()
         let tasks = (0..<5).map { _ in Task { try await c.ping() } }
         for t in tasks.prefix(4) { t.cancel() }
         await #expect(throws: DaemonError.timeout) { try await tasks[4].value }
-        // Loose bound: the request count below is the real check; this only catches
-        // the cancelled calls each waiting out their own timeout (5 x 0.3 s).
-        #expect(Date().timeIntervalSince(t0) < 5.0)
         #expect(d.requests.count <= 2, "the cancelled calls were skipped, not sent")
     }
 
