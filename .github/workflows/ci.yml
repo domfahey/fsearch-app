@@ -4,12 +4,23 @@ on:
     branches: [main, v1]
     tags: ['v[0-9]*']
   pull_request:
+  # Release dry run, on main only: `gh workflow run ci.yml -f dry_run_version=0.0.0-dryrun`.
+  # Runs kit, app, lint, release-build and release-dry-run-check; never release-sign, so it
+  # touches no secret and signs nothing (see docs/release-checklist.md).
+  workflow_dispatch:
+    inputs:
+      dry_run_version:
+        description: Version to build the unsigned release archive as (scripts/release.sh's version rule)
+        type: string
+        required: true
+        default: 0.0.0-dryrun
 
 permissions:
   contents: read
 
+# A dry run gets its own group, so it neither cancels nor is cancelled by CI for a push to main.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'dry-run-' || '' }}${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
@@ -127,6 +138,8 @@ jobs:
           /bin/bash scripts/test-daemon-publication.sh
       - name: Verify appcast signing guardrails
         run: scripts/test-appcast-verify.sh
+      - name: Check the release handoff
+        run: scripts/test-release-handoff.sh
       - name: Install actionlint and shellcheck (pinned, checksum-verified)
         env:
           ACTIONLINT: '1.7.12'
@@ -150,27 +163,26 @@ jobs:
       - name: swift format lint
         run: xcrun swift format lint --strict --configuration .swift-format -r App AppTests AppUITests Packages/FSearchKit/Sources Packages/FSearchKit/Tests
 
-  release:
-    # Only on version tags, and only for commits on main. Secrets are referenced by
-    # name; none live in the repo. The `release` environment (created in the repo
-    # settings) gates the signing secrets; a tag ruleset limits who can push v* tags.
-    if: startsWith(github.ref, 'refs/tags/v')
+  release-build:
+    # Builds the unsigned release archive on version tags (for release-sign) and on the dry
+    # run (for release-dry-run-check), only for commits on main. It runs all the third-party
+    # code of a release (crate build scripts, SwiftPM, xcodebuild) with no environment, no
+    # secrets and a read-only token, on a runner of its own: release-sign never shares it.
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [kit, app, lint]
     runs-on: macos-26
     timeout-minutes: 60
-    environment: release
     env:
-      # release.sh resolves and archives in this derived-data folder; the steps below
-      # resolve into it before the keychain exists.
+      # release.sh resolves and archives in this derived-data folder.
       RELEASE_DERIVED_DATA: build/release-derived
-    concurrency:
-      group: release
-      cancel-in-progress: false
-    # Scoped to this job: draft release, build provenance attestation.
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
+    # Job outputs travel with the workflow run, not with the artifact, so release-sign
+    # checks the artifact it downloads against handoff-sha256.
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      handoff-sha256: ${{ steps.pack.outputs.sha256 }}
+      handoff-name: ${{ steps.pack.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -179,22 +191,55 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-      - name: Refuse a tag that is not on main
+      - name: Refuse a ref that is not on main
         run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::run the release dry run on main (got $GITHUB_REF)"
+            exit 1
+          fi
           git fetch --no-tags origin main:refs/remotes/origin/main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
             echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main; releases are tagged on main only"
             exit 1
           fi
+      # The one place the version is decided: the tag minus its "v", or the dry run's input.
+      - name: Release version
+        id: version
+        env:
+          DRY_RUN_VERSION: ${{ inputs.dry_run_version }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then v=$DRY_RUN_VERSION; else v=${GITHUB_REF_NAME#v}; fi
+          # The same version rule as scripts/release.sh.
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || { echo "::error::not a valid version: '$v'"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      # release.sh --prepare refuses the placeholder too, but only after the toolchain and the
+      # daemon build; this is the first check of this job, which still waits for kit, app and
+      # lint (the order: set the key, dry run, then tag).
+      - name: Refuse the placeholder Sparkle key
+        run: |
+          key=$(/usr/libexec/PlistBuddy -c "Print SUPublicEDKey" App/Resources/Info.plist)
+          if [ -z "$key" ] || [ "$key" = REPLACE_WITH_SPARKLE_PUBLIC_KEY ]; then
+            echo "::error::SUPublicEDKey in App/Resources/Info.plist is still the placeholder; set the real Sparkle public key on main before a dry run or a tag (docs/release-checklist.md)"
+            exit 1
+          fi
+      # Under GitHub Actions release.sh refuses a checkout with no v[0-9]* tag, and nothing is
+      # tagged before the first release. The dry run tags HEAD v<version> in this runner's
+      # checkout only: persist-credentials is false, so it cannot be pushed. release.sh skips
+      # a v$VERSION tag on HEAD in its build-number check, so any real earlier tag still
+      # counts, and git refuses the tag if it exists, so a dry run cannot reuse a release's.
+      - name: Tag the dry run in this checkout (never pushed)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: git tag "v$VERSION"
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app
       - run: scripts/setup-rust.sh
       - run: scripts/install-xcodegen.sh
-      # Build the daemon before the signing keychain exists: its third-party crates'
-      # build scripts must never run while codesign access to the Developer ID key is unlocked.
       - run: scripts/build-daemon.sh
-      # Likewise generate the project, resolve the Swift packages (only the versions in the
-      # committed Package.resolved) and archive the app before the keychain exists. After
-      # it, release.sh --sign only signs, notarizes and packages: nothing is fetched or built.
+      # Generate the project, resolve the Swift packages (only the versions in the committed
+      # Package.resolved) and archive the app. release-sign then only signs, notarizes and
+      # packages: nothing is fetched or built there.
       - run: scripts/generate-project.sh
       - name: Resolve Swift packages
         run: >
@@ -204,16 +249,17 @@ jobs:
         env:
           FSEARCH_PREBUILT: '1'
           FSEARCH_PROJECT_READY: '1'
-        run: scripts/release.sh --prepare "${GITHUB_REF_NAME#v}"
-      # SBOM of the daemon's crates (CycloneDX), generated before the keychain exists for the
-      # same reason as the build above. cargo-cyclonedx only reads `cargo metadata`; it runs
-      # no build scripts. Swift packages (KeyboardShortcuts, Sparkle) are not in this SBOM:
-      # no pinned, checksum-verified tool reads Package.resolved into CycloneDX; they are
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/release.sh --prepare "$VERSION"
+      # SBOM of the daemon's crates (CycloneDX). cargo-cyclonedx only reads `cargo metadata`;
+      # it runs no build scripts. Swift packages (KeyboardShortcuts, Sparkle) are not in this
+      # SBOM: no pinned, checksum-verified tool reads Package.resolved into CycloneDX; they are
       # listed in THIRD_PARTY_NOTICES.md and scanned by deps.yml.
       - name: Generate the daemon SBOM (CycloneDX)
         env:
           CARGO_CYCLONEDX: '0.5.10'
           CARGO_CYCLONEDX_SHA256: 4c39e13494d51c9d7f63e2923e7afdb5648a7a806a9ed7684dbe3786d2e2d1da
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           rev=$(grep -m1 '^REV=' scripts/build-daemon.sh | grep -o '[0-9a-f]\{40\}' || true)
@@ -232,14 +278,89 @@ jobs:
             --override-filename fsearch-daemon.cdx
           cd "$GITHUB_WORKSPACE"
           mkdir -p build/sbom
-          mv "$RUNNER_TEMP/sbom-src/fsearch-daemon.cdx.json" "build/sbom/fsearch-daemon-${GITHUB_REF_NAME}.cdx.json"
+          mv "$RUNNER_TEMP/sbom-src/fsearch-daemon.cdx.json" "build/sbom/fsearch-daemon-v${VERSION}.cdx.json"
+      # One gzipped tar (scripts/release-handoff.sh says why tar): upload-artifact would drop
+      # the archive's symlinks (Sparkle.framework/Versions/Current) and file modes.
+      - name: Pack the handoff for release-sign
+        id: pack
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          sha=$(/bin/bash scripts/release-handoff.sh pack "$VERSION" "$RUNNER_TEMP/release-handoff.tgz")
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          # One name per run attempt: "Re-run all jobs" uploads again, and an artifact name
+          # must be unique within a run. release-sign downloads the name from this output.
+          echo "name=release-handoff-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "Handoff SHA-256: $sha"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: ${{ runner.temp }}/release-handoff.tgz
+          if-no-files-found: error
+          # Long enough to wait for the release environment's approval of release-sign.
+          retention-days: 7
+          # Already gzipped.
+          compression-level: 0
+
+  release-sign:
+    # Only for version tags pushed to main (release-build refuses any other), never on the
+    # dry run. Secrets are referenced by name; none live in the repo. The `release`
+    # environment (created in the repo settings) gates the signing secrets; a tag ruleset
+    # limits who can push v* tags.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [release-build]
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: release
+    env:
+      VERSION: ${{ needs.release-build.outputs.version }}
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    # Scoped to this job: draft release, build provenance attestation.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # release.sh --sign re-runs the version and build-number checks from the full
+          # history and the v[0-9]* tags, and reads Info.plist and SocketHolder.swift.
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app
+      - name: Download the handoff
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.release-build.outputs.handoff-name }}
+          path: ${{ runner.temp }}/release-handoff
+      # Checks the SHA-256 against release-build's output, the stamp against this checkout,
+      # and the layout, then unpacks to build/release and build/sbom (scripts/release-handoff.sh).
+      - name: Verify and unpack the handoff
+        shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
+        env:
+          HANDOFF_SHA256: ${{ needs.release-build.outputs.handoff-sha256 }}
+        run: |
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          [ "$VERSION" = "${GITHUB_REF_NAME#v}" ] \
+            || { echo "::error::release-build's version '$VERSION' is not $GITHUB_REF_NAME's"; exit 1; }
+          /bin/bash scripts/release-handoff.sh unpack "$VERSION" "$RUNNER_TEMP/release-handoff/release-handoff.tgz" "$HANDOFF_SHA256"
       # Signing steps. They share a guard against a tampered environment: each uses a fixed
       # shell and absolute tool paths, and resets PATH and clears DYLD_* itself (GITHUB_PATH
       # and GITHUB_ENV, writable by earlier steps, otherwise prepend to PATH or inject
       # variables). The guard fails the job if an earlier step altered the environment.
-      # Residual risk: everything before this point ran in the same job and on the same
-      # runner as the keys, so code from the build can still tamper with files or leave a
-      # background process behind. Splitting build and sign into two jobs would remove that.
+      # Residual risk: no build ran on this runner. release-build ran the third-party code on
+      # another runner, with no secrets; before the keychain exists this job only checks out,
+      # downloads the handoff and unpacks it with system tools. What still crosses is the
+      # archive's contents, signed as they are: code a build step planted in the app would
+      # ship signed, stopped only by release.sh --sign's checks (versions, helper requirement,
+      # entitlements). The SHA-256 catches a handoff changed after release-build packed it,
+      # not one release-build itself got wrong: a step there can set both. The unpack and
+      # the signing tools (tar, codesign, PlistBuddy) still parse that untrusted archive
+      # here, so a flaw in one of them is the remaining way in before the keychain exists.
       - name: Check the environment before the keychain is unlocked
         shell: /usr/bin/perl -T {0}
         run: |
@@ -325,12 +446,12 @@ jobs:
         shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
         env:
           DEVELOPER_ID: ${{ secrets.DEVELOPER_ID }}
-        # Signs the archive built above, before the keychain existed; builds nothing.
+        # Signs the archive release-build built and this job unpacked; builds nothing.
         # release.sh --sign calls only system tools (codesign, xcrun, ditto, hdiutil, shasum,
         # spctl, PlistBuddy, file, find), so the reset PATH is enough for it.
         run: |
           export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-          scripts/release.sh --sign "${GITHUB_REF_NAME#v}"
+          scripts/release.sh --sign "$VERSION"
       - name: Delete signing keychain
         shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
         run: |
@@ -347,7 +468,7 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: build/release/*.dmg
-          sbom-path: build/sbom/fsearch-daemon-${{ github.ref_name }}.cdx.json
+          sbom-path: build/sbom/fsearch-daemon-v${{ env.VERSION }}.cdx.json
       - name: Draft GitHub release
         shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
         env:
@@ -361,7 +482,7 @@ jobs:
           dmgs=(build/release/*.dmg)
           [ "${#dmgs[@]}" -eq 1 ] || { echo "::error::expected 1 DMG in build/release, found ${#dmgs[@]}"; exit 1; }
           DMG="${dmgs[0]}"
-          SBOM="build/sbom/fsearch-daemon-${GITHUB_REF_NAME}.cdx.json"
+          SBOM="build/sbom/fsearch-daemon-v${VERSION}.cdx.json"
           /bin/cp "$ATTESTATION_BUNDLE" "$DMG.intoto.jsonl"
           /bin/cp "$SBOM_ATTESTATION_BUNDLE" "$SBOM.intoto.jsonl"
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "FSearch ${GITHUB_REF_NAME#v}" \
@@ -380,7 +501,70 @@ jobs:
         shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
         run: /usr/bin/security delete-keychain "$KEYCHAIN" || true
 
+  release-dry-run-check:
+    # Dry run only. Downloads, checks and unpacks the handoff with the same steps as
+    # release-sign, then checks that the unsigned archive survived the trip. No environment,
+    # no secrets, signs nothing.
+    if: github.event_name == 'workflow_dispatch'
+    needs: [release-build]
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.release-build.outputs.version }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The stamp check counts the full history.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download the handoff
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.release-build.outputs.handoff-name }}
+          path: ${{ runner.temp }}/release-handoff
+      - name: Verify and unpack the handoff
+        shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
+        env:
+          HANDOFF_SHA256: ${{ needs.release-build.outputs.handoff-sha256 }}
+        run: |
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          /bin/bash scripts/release-handoff.sh unpack "$VERSION" "$RUNNER_TEMP/release-handoff/release-handoff.tgz" "$HANDOFF_SHA256"
+      - name: Check the unpacked archive
+        shell: /usr/bin/env -u BASH_ENV /bin/bash --noprofile --norc -eo pipefail {0}
+        run: |
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          set -u
+          fail() { echo "::error::$*"; exit 1; }
+          # Where release.sh --sign looks; the unpack step checked the stamp against this commit.
+          APP=build/release/FSearch.xcarchive/Products/Applications/FSearch.app
+          [ -d "$APP" ] && [ -f build/release/prepared ] || fail "no archive or stamp where release.sh --sign looks"
+          echo "Stamp: $(cat build/release/prepared)"
+          # Symlinks and modes, which upload-artifact alone would have dropped.
+          SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+          [ -L "$SPARKLE/Versions/Current" ] && [ "$(readlink "$SPARKLE/Versions/Current")" = B ] \
+            || fail "Sparkle.framework/Versions/Current is not a symlink to B"
+          [ -L "$SPARKLE/Sparkle" ] || fail "Sparkle.framework/Sparkle is not a symlink"
+          [ -d "$SPARKLE/Versions/B/Updater.app" ] && [ -x "$SPARKLE/Versions/B/Autoupdate" ] \
+            || fail "Sparkle's Updater.app or Autoupdate is missing or not executable"
+          [ -x "$APP/Contents/MacOS/FSearch" ] && [ -x "$APP/Contents/Helpers/fsearch" ] \
+            || fail "the app or helper executable is missing or lost its mode"
+          # The versions release.sh --sign checks.
+          short=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist")
+          build=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP/Contents/Info.plist")
+          want_build=$(git rev-list --count HEAD)
+          [ "$short" = "$VERSION" ] && [ "$build" = "$want_build" ] \
+            || fail "built version $short ($build), expected $VERSION ($want_build)"
+          # The ad-hoc signature from --prepare still seals the bundle.
+          /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP"
+          SBOM="build/sbom/fsearch-daemon-v${VERSION}.cdx.json"
+          [ "$(/usr/bin/plutil -extract bomFormat raw -o - "$SBOM")" = CycloneDX ] || fail "$SBOM is not a CycloneDX SBOM"
+          echo "Dry run passed: release-sign would get $APP ($VERSION, build $build) and $SBOM"
+
   bench:
+    # Not on the release dry run, which checks only the release path.
+    if: github.event_name != 'workflow_dispatch'
     # Performance regression check (bench/README.md). Compares against the
     # "ci-macos-26" baseline entry in bench/baseline.json and uploads the results
     # JSON. Exit 75 means the hosted runner stayed busy or slow (logged as a
