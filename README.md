@@ -1,6 +1,6 @@
 # FSearch for Mac
 
-[![CI](https://github.com/domfahey/fsearch-app/actions/workflows/ci.yml/badge.svg)](https://github.com/domfahey/fsearch-app/actions/workflows/ci.yml)
+[CI](https://github.com/domfahey/fsearch-app/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 15+](https://img.shields.io/badge/macOS-15%2B-lightgrey.svg)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/domfahey/fsearch-app/badge)](https://scorecard.dev/viewer/?uri=github.com/domfahey/fsearch-app)

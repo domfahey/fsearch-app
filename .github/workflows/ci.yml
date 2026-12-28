@@ -1,7 +1,8 @@
 name: CI
 on:
   push:
-    branches: [main, v1]
+    # Protected main is gated by strict PR checks; restore push CI if protection changes.
+    branches: [v1]
     tags: ['v[0-9]*']
   pull_request:
   # Release dry run, on main only: `gh workflow run ci.yml -f dry_run_version=0.0.0-dryrun`.
