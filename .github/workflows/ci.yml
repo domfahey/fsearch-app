@@ -140,10 +140,7 @@ jobs:
         with:
           path: build/SourcePackages
           key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
-      - run: >
-          xcodebuild -project FSearch.xcodeproj -scheme FSearch -configuration Debug
-          -onlyUsePackageVersionsFromResolvedFile -derivedDataPath build -destination 'generic/platform=macOS'
-          CODE_SIGN_IDENTITY=- build
+      # The instrumented test build compiles both configured architectures.
       - name: App unit tests and coverage gate
         # Hosted unit tests (AppTests) run headless on the runner; the UI tests do not.
         # The floor is 95% (ADR 0012); the local end-to-end run (`make coverage`) combines both suites.
@@ -152,6 +149,8 @@ jobs:
           # the menu-bar safety test records, not fails, a status window left up here.
           TEST_RUNNER_FSEARCH_CI: '1'
         run: scripts/coverage.sh --unit-only --min 95
+      - name: Verify app architectures
+        run: lipo build/Build/Products/Debug/FSearch.app/Contents/MacOS/FSearch -verify_arch arm64 x86_64
 
   lint:
     needs: changes

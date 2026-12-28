@@ -106,9 +106,11 @@ if [ "$mode" != reuse ]; then
   rm -rf "$UNIT"
   echo "== AppTests (unit)"
   # In CI the packages must come from the committed Package.resolved (scripts/generate-project.sh).
+  # In CI, also compile all configured architectures in the instrumented test build.
   xcodebuild test -project FSearch.xcodeproj -scheme FSearch -derivedDataPath build \
     ${FSEARCH_REV:+"FSEARCH_REV=$FSEARCH_REV"} \
     ${CI:+-onlyUsePackageVersionsFromResolvedFile} \
+    ${CI:+ONLY_ACTIVE_ARCH=NO} \
     -only-testing:AppTests -enableCodeCoverage YES -resultBundlePath "$UNIT" > "$OUT/unit.log" 2>&1 || rc=1
   grep -E 'Test run with|error:|\*\* TEST|✘|recorded an issue' "$OUT/unit.log" | sort -u
   if [ "$mode" = both ]; then
