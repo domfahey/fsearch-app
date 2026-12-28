@@ -191,10 +191,11 @@ sign --entitlements "$ENTITLEMENTS" "$APP"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP"
 
 # No nested binary may carry an entitlement that weakens the hardened runtime.
-BAD_ENT='com.apple.security.get-task-allow|com.apple.security.cs.allow-jit|com.apple.security.cs.disable-library-validation|com.apple.security.cs.allow-dyld-environment-variables'
+BAD_ENT='com.apple.security.get-task-allow|com.apple.security.cs.allow-jit|com.apple.security.cs.allow-unsigned-executable-memory|com.apple.security.cs.disable-executable-page-protection|com.apple.security.cs.disable-library-validation|com.apple.security.cs.allow-dyld-environment-variables'
 while IFS= read -r -d '' f; do
   /usr/bin/file -b "$f" | grep -q 'Mach-O' || continue
-  ENTS=$(/usr/bin/codesign -d --entitlements - --xml "$f" 2>/dev/null || true)
+  # A binary with no entitlements still exits 0 here; an error means they are unknown.
+  ENTS=$(/usr/bin/codesign -d --entitlements - --xml "$f" 2>/dev/null) || fail "could not read the entitlements of $f"
   if grep -Eq "$BAD_ENT" <<<"$ENTS"; then fail "forbidden entitlement in $f"; fi
 done < <(find "$APP" -type f -print0)   # includes the app's own executable
 

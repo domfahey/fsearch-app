@@ -148,6 +148,7 @@ lint: ## Lint swift-format (LINT_FORMAT=0 skips), links, strings, credits, daemo
 	$(Q)scripts/check-strings.sh
 	$(Q)scripts/test-check-strings.sh >/dev/null
 	$(Q)scripts/gen-credits.sh --check
+	$(Q)$(SHELL) scripts/test-release-entitlements.sh
 	$(Q)$(SHELL) scripts/test-daemon-pin.sh
 	$(Q)$(SHELL) scripts/test-daemon-publication.sh
 	$(Q)scripts/test-appcast-verify.sh >/dev/null

@@ -140,6 +140,8 @@ jobs:
         run: scripts/test-appcast-verify.sh
       - name: Check the release handoff
         run: scripts/test-release-handoff.sh
+      - name: Check the release entitlement denylist
+        run: /bin/bash scripts/test-release-entitlements.sh
       - name: Install actionlint and shellcheck (pinned, checksum-verified)
         env:
           ACTIONLINT: '1.7.12'
