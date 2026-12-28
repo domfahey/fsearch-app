@@ -6,8 +6,7 @@ on:
   branch_protection_rule:
   schedule:
     - cron: '28 1 * * 1'
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 # Read-only by default; the analysis job grants what it needs.
 permissions: read-all
