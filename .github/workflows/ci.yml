@@ -170,6 +170,10 @@ jobs:
         run: |
           scripts/check-strings.sh
           scripts/test-check-strings.sh >/dev/null
+      - name: Test CodeQL change classification and trusted base selection
+        run: |
+          scripts/test-codeql-changes.sh
+          scripts/test-codeql-workflow.sh
       - name: Syntax-check shell scripts
         run: for f in scripts/*.sh scripts/hooks/*; do bash -n "$f"; done
       - name: Check daemon validation and concurrent builds
