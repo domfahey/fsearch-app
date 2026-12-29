@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      docs_only: ${{ steps.filter.outputs.docs_only }}
+      scope: ${{ steps.filter.outputs.scope }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,45 +30,46 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" != "pull_request" ]; then
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git diff --no-renames --name-only -z "$BASE...$HEAD" > "$RUNNER_TEMP/changed-files"
-          docs=true
-          seen=false
-          while IFS= read -r -d '' file; do
-            seen=true
-            case "$file" in docs/*.md) ;; *) docs=false ;; esac
-          done < "$RUNNER_TEMP/changed-files"
-          if [ "$seen" != true ]; then docs=false; fi
-          echo "docs_only=$docs" >> "$GITHUB_OUTPUT"
-  analyze:
+        run: python3 -I scripts/codeql-changes.py "$EVENT" "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
+
+  # A failed checkout or classifier must leave both analyses enabled.
+  analyze_actions:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
-    name: Analyze (${{ matrix.language }})
-    runs-on: ${{ matrix.runner }}
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+          needs.changes.result != 'success' || needs.changes.outputs.scope != 'docs') }}
+    name: Analyze (actions)
+    runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - language: actions
-            runner: ubuntu-latest
-            build-mode: none
-          - language: swift
-            runner: macos-latest
-            build-mode: autobuild
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
-          languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
+          languages: actions
+          build-mode: none
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
-          category: /language:${{ matrix.language }}
+          category: /language:actions
+
+  analyze_swift:
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+          needs.changes.result != 'success' ||
+          (needs.changes.outputs.scope != 'docs' && needs.changes.outputs.scope != 'scorecard')) }}
+    name: Analyze (swift)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: swift
+          build-mode: autobuild
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: /language:swift
