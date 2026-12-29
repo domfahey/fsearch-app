@@ -103,10 +103,7 @@ jobs:
       - name: Verify cached daemon binary
         if: steps.daemon-cache.outputs.cache-hit == 'true'
         run: FSEARCH_HOST_ONLY=1 /bin/bash scripts/build-daemon.sh --check
-      - run: swift build --build-tests -Xswiftc -warnings-as-errors
-        working-directory: Packages/FSearchKit
-      - run: swift build --product FSearchBench -Xswiftc -warnings-as-errors
-        working-directory: Packages/FSearchKit
+      # The coverage test build also compiles and links FSearchBench with warnings-as-errors.
       - name: FSearchKit tests and coverage gate (95%)
         run: scripts/coverage.sh --kit-only --min 95
 
