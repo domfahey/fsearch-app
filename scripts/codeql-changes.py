@@ -14,6 +14,10 @@ def git(*args):
 HEADER = re.compile(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADMT])")
 MODES = {b"000000", b"100644", b"100755", b"120000", b"160000"}
 
+# Swift CodeQL builds the package in its own checkout. Reassess if that job
+# starts using CI commands, generated sources, caches or artifacts from CI.
+CI_FILES = {b".github/workflows/ci.yml": b"100644", b"scripts/coverage.sh": b"100755"}
+
 
 def valid_header(header):
     match = HEADER.fullmatch(header)
@@ -60,6 +64,15 @@ def classify(event, base, head):
     paths = fields[1::2]
     if all(path.startswith(b"docs/") and path.endswith(b".md") for path in paths):
         return "docs"
+    # Keep CI separate from docs and Scorecard. Each path must occur once,
+    # and both sides must retain the reviewed regular-file mode.
+    unique = set(paths)
+    if unique and len(unique) == len(paths) and unique <= CI_FILES.keys():
+        for header, path in zip(fields[::2], paths):
+            old, new, _, _, status = header[1:].split()
+            if status != b"M" or old != new or new != CI_FILES[path]:
+                return "full"
+        return "ci"
     if paths == [b".github/workflows/scorecard.yml"]:
         old, new, _, _, status = fields[0][1:].split()
         if status == b"M" and old == new and old in (b"100644", b"100755"):

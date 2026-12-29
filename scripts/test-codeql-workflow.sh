@@ -7,7 +7,16 @@ trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 export RUNNER_TEMP="$PWD" GITHUB_OUTPUT="$PWD/output"
 ruby -ryaml -e '
-  steps = YAML.safe_load(File.read(ARGV.fetch(0))).fetch("jobs").fetch("changes").fetch("steps")
+  jobs = YAML.safe_load(File.read(ARGV.fetch(0))).fetch("jobs")
+  # Revisit the exemption before adding build scripts or consuming CI outputs.
+  swift = jobs.fetch("analyze_swift")
+  actions = swift.fetch("steps").map { |s| s.fetch("uses").split("@").first }
+  unless swift.fetch("needs") == "changes" &&
+         actions == %w[actions/checkout github/codeql-action/init github/codeql-action/analyze] &&
+         swift["steps"][1].fetch("with").fetch("build-mode") == "autobuild"
+    abort "Reassess the CI-only exemption for the new Swift CodeQL build"
+  end
+  steps = jobs.fetch("changes").fetch("steps")
   puts steps.find { |s| s["id"] == "filter" }.fetch("run")
 ' "$root/.github/workflows/codeql.yml" > filter.sh
 git init -q repo
@@ -95,3 +104,23 @@ git update-index --force-remove "$score"
 put "$old" .github/workflows/renamed.yml
 merge
 check full "$base" "$head" renamed-scorecard
+
+# The candidate classifier only becomes authoritative once present on the base.
+ci=.github/workflows/ci.yml
+coverage=scripts/coverage.sh
+git read-tree "$trusted_base"
+put "$old" "$ci"
+git update-index --add --cacheinfo "100755,$old,$coverage"
+base=$(commit_tree -p "$trusted_base")
+put "$new" "$ci"
+git update-index --add --cacheinfo "100755,$new,$coverage"
+merge
+check ci "$base" "$head" both-ci-files
+put "$replacement" "$script"
+merge
+check full "$base" "$head" ci-with-forged-classifier
+git read-tree "$base"
+git update-index --force-remove "$ci"
+put "$old" .github/workflows/renamed-ci.yml
+merge
+check full "$base" "$head" renamed-ci

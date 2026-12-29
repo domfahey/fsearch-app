@@ -46,7 +46,7 @@ jobs:
              git cat-file blob "$BASE:scripts/codeql-changes.py" > "$classifier" &&
              result=$(python3 -I "$classifier" "$EVENT" "$BASE" "$HEAD"); then
             case "$result" in
-              scope=docs|scope=scorecard) scope=${result#scope=} ;;
+              scope=docs|scope=scorecard|scope=ci) scope=${result#scope=} ;;
             esac
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
@@ -77,7 +77,8 @@ jobs:
     if: >-
       ${{ !cancelled() && (github.event_name != 'pull_request' ||
           needs.changes.result != 'success' ||
-          (needs.changes.outputs.scope != 'docs' && needs.changes.outputs.scope != 'scorecard')) }}
+          (needs.changes.outputs.scope != 'docs' && needs.changes.outputs.scope != 'scorecard' &&
+           needs.changes.outputs.scope != 'ci')) }}
     name: Analyze (swift)
     runs-on: macos-latest
     timeout-minutes: 45
