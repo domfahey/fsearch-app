@@ -165,6 +165,11 @@ printf '%s\0%s\0' "$valid" "$score" > raw
 check scorecard pull_request "$base" "$head" valid-raw-control
 printf '%s\0%s\0' ":100644 000000 $old $zero D" docs/a.md "$valid" docs/b.md > raw
 check docs pull_request "$base" "$head" valid-docs-deletion
+# Keep coverage.sh executable so only the malformed second header rejects the pair.
+printf '%s\0%s\0' "$valid" "$ci" ":100755 100755 $old $new M" "$coverage" > raw
+check ci pull_request "$ci_base" "$both" valid-second-ci-header
+printf '%s\0%s\0' "$valid" "$ci" "X100755 100755 $old $new M" "$coverage" > raw
+check full pull_request "$ci_base" "$both" invalid-second-ci-prefix
 for header in "X100644 100644 $old $new M" ":100644 100644 bad bad M" \
               ":100644 100644 $old $new R" ":100644 100644 $old $new A" \
               ":100644 100644 $old $old M" ":100644 100644 $old $new T" \
@@ -174,7 +179,7 @@ for header in "X100644 100644 $old $new M" ":100644 100644 bad bad M" \
   check full pull_request "$base" "$head" malformed-scorecard-header
   printf '%s\0%s\0' "$valid" docs/a.md "$header" docs/b.md > raw
   check full pull_request "$base" "$head" malformed-second-docs-header
-  printf '%s\0%s\0' "$valid" "$ci" "$header" "$coverage" > raw
+  printf '%s\0%s\0' "$valid" "$ci" "${header//100644/100755}" "$coverage" > raw
   check full pull_request "$ci_base" "$both" malformed-second-ci-header
 done
 printf '%s\0%s' "$valid" "$score" > raw
