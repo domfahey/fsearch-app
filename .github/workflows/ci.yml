@@ -1,4 +1,5 @@
 name: CI
+# Test only: validate the CI-only Swift CodeQL exemption.
 on:
   push:
     # Protected main is gated by strict PR checks; restore push CI if protection changes.

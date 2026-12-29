@@ -1,4 +1,5 @@
 #!/bin/bash
+# Test only: validate the CI-only Swift CodeQL exemption.
 # Combined code coverage for the app: hosted unit tests (AppTests) plus the
 # end-to-end UI tests (AppUITests via scripts/ui-smoke.sh), merged into one
 # result bundle, with per-target and per-file numbers for FSearch.app.
