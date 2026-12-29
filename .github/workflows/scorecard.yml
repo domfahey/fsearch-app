@@ -1,3 +1,4 @@
+# Test only. This comment exercises the Scorecard-only CodeQL filter.
 # OpenSSF Scorecard: scores the repo's security practices and publishes the result
 # (badge, REST API, code scanning). Template from ossf/scorecard-action's README.
 # Actions are pinned to full commit SHAs; the comment names the version.

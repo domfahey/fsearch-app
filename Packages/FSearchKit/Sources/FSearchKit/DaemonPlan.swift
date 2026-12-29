@@ -1,3 +1,4 @@
+// Test only. A Swift change should keep both CodeQL analyses enabled.
 import Foundation
 
 /// What the app does at launch about the search daemon.
