@@ -74,6 +74,53 @@ other=$(commit_tree -p "$base")
 put 100644 "$new" .github/workflows/Scorecard.yml
 check full pull_request "$other" "$(commit_tree -p "$other")" wrong-case
 
+# Only content edits of these existing CI files may share the exemption.
+ci=.github/workflows/ci.yml
+coverage=scripts/coverage.sh
+git read-tree "$base"
+put 100644 "$old" "$ci"
+put 100755 "$old" "$coverage"
+ci_base=$(commit_tree -p "$base")
+check full pull_request "$base" "$ci_base" added-ci-files
+ci_pr() { check "$1" pull_request "$ci_base" "$(commit_tree -p "$ci_base")" "$2"; }
+put 100644 "$new" "$ci"
+ci_pr ci ci-only
+git read-tree "$ci_base"
+put 100755 "$new" "$coverage"
+ci_pr ci coverage-only
+put 100644 "$new" "$ci"
+ci_pr ci both-ci-files
+both=$(commit_tree -p "$ci_base")
+for event in schedule workflow_dispatch; do
+  check full "$event" "$ci_base" "$both" "ci-files-$event"
+done
+for extra in "$score" docs/guide.md .github/workflows/codeql.yml scripts/codeql-changes.py \
+             scripts/test-kit.sh Makefile project.yml Packages/FSearchKit/Package.swift \
+             App/Generated.swift scripts/coverage.sh.bak $'scripts/coverage.sh\n'; do
+  git read-tree "$both"
+  put 100644 "$new" "$extra"
+  ci_pr full "mixed-ci $extra"
+done
+git read-tree "$both"
+put 160000 "$base" Vendor/helper
+ci_pr full mixed-ci-gitlink
+git read-tree "$both"
+put 100644 "$new" "$coverage"
+ci_pr full mixed-ci-mode-change
+put 120000 "$new" "$coverage"
+ci_pr full mixed-ci-symlink
+link_base=$(commit_tree -p "$ci_base")
+put 120000 "$old" "$coverage"
+check full pull_request "$link_base" "$(commit_tree -p "$link_base")" modified-coverage-link
+git read-tree "$ci_base"
+git update-index --force-remove "$coverage"
+ci_pr full deleted-coverage
+put 100755 "$old" scripts/renamed.sh
+ci_pr full renamed-coverage
+renamed=$(commit_tree -p "$ci_base")
+git read-tree "$ci_base"
+check full pull_request "$renamed" "$(commit_tree -p "$renamed")" renamed-into-coverage
+
 # Neither side of a criss-cross history is an authoritative merge base.
 git read-tree "$head"
 left=$(commit_tree -p "$head" -p "$advanced")
@@ -127,8 +174,16 @@ for header in "X100644 100644 $old $new M" ":100644 100644 bad bad M" \
   check full pull_request "$base" "$head" malformed-scorecard-header
   printf '%s\0%s\0' "$valid" docs/a.md "$header" docs/b.md > raw
   check full pull_request "$base" "$head" malformed-second-docs-header
+  printf '%s\0%s\0' "$valid" "$ci" "$header" "$coverage" > raw
+  check full pull_request "$ci_base" "$both" malformed-second-ci-header
 done
 printf '%s\0%s' "$valid" "$score" > raw
 check full pull_request "$base" "$head" missing-terminator
 printf '%s\0%s\0%s\0' "$valid" docs/a.md "$valid" > raw
 check full pull_request "$base" "$head" missing-path
+printf '%s\0%s\0' "$valid" "$ci" "$valid" "$ci" > raw
+check full pull_request "$ci_base" "$both" duplicate-ci-path
+printf '%s\0%s\0' "$valid" "$coverage" > raw
+check full pull_request "$ci_base" "$both" unexpected-coverage-mode
+printf '%s\0%s\0' "$valid" .github/workflows/CI.yml > raw
+check full pull_request "$ci_base" "$both" wrong-ci-case
