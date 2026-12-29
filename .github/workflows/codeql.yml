@@ -30,7 +30,26 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: python3 -I scripts/codeql-changes.py "$EVENT" "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          # The merge checkout supplies both histories, including fork PRs. Never run
+          # its classifier. Bootstrap and unverifiable inputs keep both scans.
+          scope=full
+          classifier=$(mktemp "$RUNNER_TEMP/codeql-changes.XXXXXX")
+          trap 'rm -f "$classifier"' EXIT
+          if [[ "$EVENT" == pull_request && "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] &&
+             shallow=$(git rev-parse --is-shallow-repository) && [[ "$shallow" == false ]] &&
+             parents=$(git show -s --format=%P HEAD --) && [[ "$parents" == "$BASE $HEAD" ]] &&
+             git cat-file -e "$BASE^{commit}" && git cat-file -e "$HEAD^{commit}" &&
+             mode=$(git ls-tree --format='%(objectmode)' "$BASE" -- scripts/codeql-changes.py) &&
+             [[ "$mode" =~ ^100(644|755)$ ]] &&
+             git cat-file blob "$BASE:scripts/codeql-changes.py" > "$classifier" &&
+             result=$(python3 -I "$classifier" "$EVENT" "$BASE" "$HEAD"); then
+            case "$result" in
+              scope=docs|scope=scorecard) scope=${result#scope=} ;;
+            esac
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
 
   # A failed checkout or classifier must leave both analyses enabled.
   analyze_actions:

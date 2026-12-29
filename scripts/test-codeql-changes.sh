@@ -74,6 +74,17 @@ other=$(commit_tree -p "$base")
 put 100644 "$new" .github/workflows/Scorecard.yml
 check full pull_request "$other" "$(commit_tree -p "$other")" wrong-case
 
+# Neither side of a criss-cross history is an authoritative merge base.
+git read-tree "$head"
+left=$(commit_tree -p "$head" -p "$advanced")
+git read-tree "$advanced"
+right=$(commit_tree -p "$advanced" -p "$head")
+check full pull_request "$left" "$right" multiple-merge-bases
+check full pull_request "$base" "$(commit_tree)" unrelated-histories
+missing=1111111111111111111111111111111111111111
+check full pull_request "$base" "$missing" missing-head-object 2>missing-head.log
+check full pull_request "$missing" "$head" missing-base-object 2>missing-base.log
+
 # Refuse incomplete history even when both endpoints are present.
 echo "$base" > .git/shallow
 check full pull_request "$base" "$head" shallow
@@ -84,6 +95,10 @@ export REAL_GIT
 REAL_GIT=$(command -v git)
 cat > git <<'SH'
 #!/bin/sh
+if [ "$1" = diff ] && [ -f raw ]; then
+  cat raw
+  exit 0
+fi
 "$REAL_GIT" "$@" || exit 1
 if [ "$1" = diff ]; then exit 1; fi
 SH
@@ -94,3 +109,26 @@ if output=$(PATH="$tmp:$PATH" python3 -I "$classifier" pull_request "$base" "$he
   exit 1
 fi
 echo "ok - failed diff"
+
+# Even a successful diff process must return complete, consistent raw records.
+export PATH="$tmp:$PATH"
+valid=":100644 100644 $old $new M"
+zero=0000000000000000000000000000000000000000
+printf '%s\0%s\0' "$valid" "$score" > raw
+check scorecard pull_request "$base" "$head" valid-raw-control
+printf '%s\0%s\0' ":100644 000000 $old $zero D" docs/a.md "$valid" docs/b.md > raw
+check docs pull_request "$base" "$head" valid-docs-deletion
+for header in "X100644 100644 $old $new M" ":100644 100644 bad bad M" \
+              ":100644 100644 $old $new R" ":100644 100644 $old $new A" \
+              ":100644 100644 $old $old M" ":100644 100644 $old $new T" \
+              ":100600 100600 $old $new M" ":100644 100644 $zero $new M" \
+              ":000000 100644 $old $new A" "$valid extra" ""; do
+  printf '%s\0%s\0' "$header" "$score" > raw
+  check full pull_request "$base" "$head" malformed-scorecard-header
+  printf '%s\0%s\0' "$valid" docs/a.md "$header" docs/b.md > raw
+  check full pull_request "$base" "$head" malformed-second-docs-header
+done
+printf '%s\0%s' "$valid" "$score" > raw
+check full pull_request "$base" "$head" missing-terminator
+printf '%s\0%s\0%s\0' "$valid" docs/a.md "$valid" > raw
+check full pull_request "$base" "$head" missing-path
