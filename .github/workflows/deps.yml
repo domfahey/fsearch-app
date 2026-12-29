@@ -10,6 +10,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches-ignore: [test-only/ci-0ee2768-base]
   schedule:
     - cron: '17 6 * * 1'
 

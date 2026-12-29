@@ -1,7 +1,7 @@
 name: CodeQL
 on:
   pull_request:
-    branches: [main]
+    branches: [main, test-only/ci-0ee2768-base]
   schedule:
     - cron: '17 4 * * 1'
   workflow_dispatch:

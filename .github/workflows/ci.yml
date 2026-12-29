@@ -5,6 +5,7 @@ on:
     branches: [v1]
     tags: ['v[0-9]*']
   pull_request:
+    branches-ignore: [test-only/ci-0ee2768-base]
   # Release dry run, on main only: `gh workflow run ci.yml -f dry_run_version=0.0.0-dryrun`.
   # Runs kit, app, lint, release-build and release-dry-run-check; never release-sign, so it
   # touches no secret and signs nothing (see docs/release-checklist.md).
